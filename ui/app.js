@@ -343,7 +343,7 @@
         const bin = atob(window.VF_PAL_B64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        applyPalette(bytes, 'unittem.pal');
+        applyPalette(bytes, '默认调色板');
       } catch (err) {
         console.warn('palette decode failed', err);
       }

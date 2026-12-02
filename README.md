@@ -61,7 +61,7 @@ python -m http.server 8080
 ```
 vxledter/
 ├─ README.md                本文件
-├─ LICENSE                  MIT
+├─ LICENSE                  CC BY-NC-SA 4.0（非商业）
 ├─ docs/
 │  ├─ design.md             完整设计文档（18 章：格式语义、四工作区、插件、性能、风险）
 │  ├─ vex-format.md         .vex 文件格式说明
@@ -76,7 +76,7 @@ vxledter/
    ├─ renderer.html         04 渲染器
    ├─ app.js                原型全部交互（单文件）
    ├─ styles.css            设计系统
-   └─ assets/
+   └─ assets/              默认调色板（程序生成）与图标
 ```
 
 ## 关于游戏资产
@@ -98,4 +98,12 @@ VXL / HVA / PAL / VPL 是 Westwood / EA 作品的资产格式；本项目与 EA 
 
 ## 许可
 
-[MIT](LICENSE)
+本项目采用 **[CC BY-NC-SA 4.0](LICENSE)** 授权：**非商业使用、必须署名、衍生作品必须以相同方式共享**。
+
+- ✅ 个人学习、研究、非营利的修改与再发布（保留署名与仓库链接）。
+- ✅ 以相同协议开源你的衍生作品。
+- ❌ 任何商业使用（售卖、付费服务、商业产品内置、公司商业业务）都需另行取得作者的**书面商业许可**。
+- 商业授权、合作或疑问：请开 Issue 联系作者。
+
+> CC BY-NC-SA 4.0 不是 OSI 认可的开源许可，GitHub 会显示为 “Other”；这是有意选择。
+> 本仓库不包含任何游戏原始数据，详见上文「关于游戏资产」。

@@ -1,21 +1,44 @@
-MIT License
+VXL Forge · 非商业—署名—相同方式共享许可 1.0
+VXL Forge · Non-Commercial, Attribution, Share-Alike License 1.0
 
-Copyright (c) 2026 VXL Forge contributors
+Copyright (c) 2026 ccs (VXL Forge) · 保留所有权利 / All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+本作品（下称“作品”）包括本仓库中的设计文档、界面与源代码、截图、
+演示模型及调色板数据。除另有说明外，作品整体按 Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International（CC BY-NC-SA 4.0）
+许可协议授权，协议全文见：
+https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+在以 CC BY-NC-SA 4.0 使用本作品时，你必须遵守以下三项核心条件：
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. 署名（Attribution）
+   你必须保留作者署名“ccs (VXL Forge)”以及本仓库链接；若修改了作品，
+   必须注明修改内容与修改者，不得暗示作者为你或你的衍生作品背书。
+
+2. 非商业（NonCommercial）
+   你不得将本作品用于商业目的。包括但不限于：出售本作品或其衍生品、
+   以本作品提供付费服务、将其内置进商业产品或商业发行物、在营利组织
+   内部用于其商业业务。任何商业使用都必须事先取得作者的单独书面许可。
+
+3. 相同方式共享（ShareAlike）
+   你若修改、转换或以本作品为基础进行创作，必须按与 CC BY-NC-SA 4.0
+   相同的许可协议发布你的衍生作品，不得附加额外法律条款或技术限制。
+   这意味着衍生作品同样必须非商业、署名、并以相同方式共享。
+
+商业授权 / Commercial Licensing
+--------------------------------
+如需商业使用（含闭源集成、商业发行、SaaS、外包交付等），必须向作者
+取得书面商业许可，可另行商定费用与条款。请通过本仓库的 Issue 或作者
+公开联系方式提出申请。
+
+免责声明 / Disclaimer
+---------------------
+本作品按“现状”提供，不附带任何明示或默示的担保，包括但不限于对
+适销性、特定用途适用性和不侵权的担保。因使用本作品产生的任何直接或
+间接损失，作者不承担责任。
+
+第三方内容 / Third-party notices
+-------------------------------
+本仓库不包含任何《命令与征服：红色警戒 2》的原始美术、音频、调色板或
+其它游戏数据；相关格式说明仅用于互操作性研究。引用到的第三方项目
+（如 vxl-renderer）遵循其各自许可，详见 README 的“致谢”一节。
