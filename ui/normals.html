@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-store">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VXL Forge — 法线编辑</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js?v=20261202c" defer></script>
+</head>
+<body data-page="normals">
+
+<div class="app">
+
+  <header class="topbar" data-region="S-TOP">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" data-icon="cube"></span>
+      <span class="brand-name">VXL <b>FORGE</b></span>
+      <span class="brand-sub">EDITOR</span>
+    </a>
+    <div class="doc-chip">
+      <span class="dot"></span>
+      <b>grizzly.vxl</b>
+      <span class="doc-meta">HULL</span>
+      <span class="chip cyan">法线</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn sm" id="annotateBtn"><span class="ico" data-icon="layers"></span>区域代号</button>
+      <button class="btn sm ghost" id="regionBtn"><span class="ico" data-icon="grid"></span>索引</button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="撤销"><span class="ico" data-icon="undo"></span></button>
+      <button class="icon-btn" title="重做"><span class="ico" data-icon="redo"></span></button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="保存"><span class="ico" data-icon="save"></span></button>
+      <button class="icon-btn" title="导出"><span class="ico" data-icon="download"></span></button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="设置"><span class="ico" data-icon="gear"></span></button>
+    </div>
+  </header>
+
+  <nav class="tabbar" data-region="S-TABS">
+    <a class="tab" href="model.html"><span class="tab-idx">01</span><span class="tab-label">形体与上色</span><span class="tab-en">SHAPE</span></a>
+    <a class="tab active" href="normals.html"><span class="tab-idx">02</span><span class="tab-label">法线编辑</span><span class="tab-en">NORMALS</span></a>
+    <a class="tab" href="hva.html"><span class="tab-idx">03</span><span class="tab-label">HVA 动画</span><span class="tab-en">ANIM</span></a>
+    <a class="tab" href="renderer.html"><span class="tab-idx">04</span><span class="tab-label">渲染器</span><span class="tab-en">RENDER</span></a>
+  </nav>
+
+  <main class="workspace normals-grid">
+
+    <!-- ------------------------- N-TOOLS ------------------------ -->
+    <section class="panel area-tools" data-region="N-TOOLS">
+      <div class="panel-head">
+        <span class="panel-title">法线工具</span>
+        <span class="spacer"></span>
+        <span class="count">245 项</span>
+      </div>
+      <div class="panel-body tight">
+
+        <div class="label">节段</div>
+        <div class="seg">
+          <button class="on accent">HULL</button>
+          <button>TURRET</button>
+          <button>BARREL</button>
+        </div>
+
+        <div class="label">笔刷</div>
+        <div class="tool-grid c2">
+          <button class="tool on"><span class="ico" data-icon="paint"></span>涂抹</button>
+          <button class="tool"><span class="ico" data-icon="wave"></span>平滑</button>
+          <button class="tool"><span class="ico" data-icon="target"></span>投射</button>
+          <button class="tool"><span class="ico" data-icon="rotate"></span>旋转</button>
+        </div>
+
+        <div class="field" style="grid-template-columns:52px 1fr auto;margin-top:6px">
+          <label>半径</label>
+          <input type="range" min="1" max="10" value="3">
+          <span class="val">3</span>
+        </div>
+        <div class="field" style="grid-template-columns:52px 1fr auto">
+          <label>强度</label>
+          <input type="range" min="1" max="100" value="72">
+          <span class="val">72</span>
+        </div>
+
+        <div class="label">视图</div>
+        <label class="check" style="margin-bottom:5px"><input type="checkbox" checked><span class="box"></span>按法线着色</label>
+        <label class="check" style="margin-bottom:5px"><input type="checkbox"><span class="box"></span>显示节段边界</label>
+        <label class="check"><input type="checkbox" checked><span class="box"></span>背面剔除</label>
+
+        <div class="hr"></div>
+
+        <div class="label" style="display:flex;align-items:center">法线表 <span class="spacer"></span><span class="tiny muted">245 + 11 保留</span></div>
+        <div class="normal-table" id="normalTable" data-region="N-TOOLS.TABLE"></div>
+        <div class="row" style="margin-top:6px;gap:4px">
+          <button class="btn sm" id="normalRandomize"><span class="ico" data-icon="bolt"></span>随机</button>
+          <button class="btn sm" style="flex:1">从几何重算</button>
+        </div>
+
+        <div class="note" style="margin-top:8px">
+          VXL 的法线是<b>每体素 1 字节</b>（0–255），查 245 项方向表。
+          表本身来自游戏 exe，编辑器只存<b>配置索引</b>，不分发原表。
+        </div>
+      </div>
+    </section>
+
+    <!-- --------------------------- N-VP ------------------------- -->
+    <section class="panel vp" data-region="N-VP">
+      <canvas id="normalsCanvas"></canvas>
+
+      <div class="vp-toolbar">
+        <button class="icon-btn sm on" title="法线笔刷"><span class="ico" data-icon="paint"></span></button>
+        <button class="icon-btn sm" title="平滑"><span class="ico" data-icon="wave"></span></button>
+        <button class="icon-btn sm" title="投射"><span class="ico" data-icon="target"></span></button>
+        <span class="sep"></span>
+        <button class="icon-btn sm on" title="按法线着色"><span class="ico" data-icon="sphere"></span></button>
+        <button class="icon-btn sm" title="显示网格"><span class="ico" data-icon="grid"></span></button>
+        <span class="sep"></span>
+        <span class="tb-label">面法线</span>
+        <span class="tb-label" style="color:var(--accent)">245</span>
+        <span class="spacer"></span>
+        <button class="icon-btn sm" title="适配"><span class="ico" data-icon="fit"></span></button>
+      </div>
+
+      <div class="vp-hud">
+        <span class="hud-chip accent"><span class="dot"></span>HULL · 法线编辑</span>
+        <span class="hud-chip">半径 <b>3</b></span>
+        <span class="hud-chip">已修改 <b>128</b></span>
+        <span class="hud-chip">未使用 <b>37</b></span>
+      </div>
+
+      <div class="vp-topright">
+        <div class="viewcube" title="视图方位">
+          <svg viewBox="0 0 48 48">
+            <path d="M24 6 41 15v18L24 42 7 33V15z" fill="rgba(255,255,255,.04)" stroke="#3a4452"/>
+            <path d="M24 6 41 15l-8.5 4.7L24 15z" fill="rgba(240,166,60,.28)" stroke="#5a5340"/>
+            <path d="M7 15l8.5 4.7L24 15l-8.5-4.7z" fill="rgba(255,255,255,.08)" stroke="#3a4452"/>
+            <path d="M7 15v18l8.5 4.7V19.7z" fill="rgba(0,0,0,.2)" stroke="#3a4452"/>
+            <path d="M41 15v18l-8.5 4.7V19.7z" fill="rgba(0,0,0,.35)" stroke="#3a4452"/>
+            <text x="24" y="34" fill="#8b95a4" font-size="5" text-anchor="middle" font-family="monospace">TOP</text>
+          </svg>
+        </div>
+      </div>
+
+      <div class="normal-legend">
+        <span class="lg"><i style="background:#ff6b6b"></i>+X</span>
+        <span class="lg"><i style="background:#5fd38d"></i>+Y</span>
+        <span class="lg"><i style="background:#62c7ff"></i>+Z</span>
+        <span>RGB = XYZ · 法线可视化</span>
+      </div>
+    </section>
+
+    <!-- ------------------------ N-INSPECT ----------------------- -->
+    <section class="panel area-inspect" data-region="N-INSPECT">
+      <div class="panel-head">
+        <span class="panel-title">检查器</span>
+        <span class="spacer"></span>
+        <span class="chip cyan">#132</span>
+      </div>
+      <div class="panel-body">
+
+        <div class="normal-sphere" id="normalSphereWrap">
+          <canvas id="normalSphere"></canvas>
+          <div class="ns-dot" id="nsDot"></div>
+        </div>
+
+        <div class="field"><label>法线索引</label><span class="val" id="nIdx" style="font-size:13px;color:var(--accent)">132</span><span></span></div>
+        <div class="field"><label>方向向量</label><span class="val" id="nVec" style="font-size:9.5px">-0.42, 0.58, 0.70</span><span></span></div>
+        <div class="field"><label>使用次数</label><span class="val">1 842</span><span class="tiny muted">体素</span></div>
+        <div class="field"><label>所属节段</label><span class="val">HULL</span><span></span></div>
+
+        <div class="hr"></div>
+        <div class="label">选中体素</div>
+        <div class="voxel-info">
+          <div class="vi"><span>坐标</span><b>18, 21, 12</b></div>
+          <div class="vi"><span>颜色</span><b>#A89A63</b></div>
+          <div class="vi"><span>法线</span><b>132</b></div>
+          <div class="vi"><span>朝向</span><b>+Z</b></div>
+          <div class="vi"><span>区块</span><b>1, 0, 0</b></div>
+          <div class="vi"><span>可见面</span><b>3</b></div>
+        </div>
+
+        <div class="hr"></div>
+        <div class="label">健康检查</div>
+        <div class="row wrap" style="gap:4px">
+          <span class="chip good">方向归一 ✓</span>
+          <span class="chip">零向量 0</span>
+          <span class="chip bad">孤立朝向 3</span>
+        </div>
+
+        <div class="note" style="margin-top:9px">
+          选中 <b>#132</b> 后，视口的法线笔刷即写入该方向。
+          推荐工作流：先按几何重算，再手工修正大平面与倒角。
+        </div>
+      </div>
+      <div class="panel-foot">
+        <button class="btn sm primary"><span class="ico" data-icon="check"></span>应用</button>
+        <button class="btn sm ghost">重置</button>
+        <span class="spacer"></span>
+        <span class="tiny muted">1 842 / 8 214</span>
+      </div>
+    </section>
+
+    <!-- -------------------------- N-HIST ------------------------ -->
+    <section class="panel area-hist" data-region="N-HIST">
+      <div class="panel-head">
+        <span class="panel-title">法线分布</span>
+        <span class="spacer"></span>
+        <span class="chip">16 桶</span>
+        <span class="chip cyan">37 项未使用</span>
+        <span class="count">245</span>
+      </div>
+      <div class="panel-body flush" style="position:relative">
+        <canvas id="histCanvas" style="position:absolute;left:8px;right:8px;top:4px;bottom:6px;width:calc(100% - 16px);height:calc(100% - 10px)"></canvas>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="statusbar" data-region="S-STATUS">
+    <span class="st"><span class="save-dot"></span><b>grizzly.vxl</b></span>
+    <span class="sep"></span>
+    <span class="st"><span class="k">节段</span><b>HULL</b></span>
+    <span class="st"><span class="k">模式</span><b>法线笔刷</b></span>
+    <span class="st"><span class="k">光标</span><b>18, 21, 12</b></span>
+    <span class="st"><span class="k">法线</span><b>#132</b></span>
+    <span class="st"><span class="k">已修改</span><b>128</b></span>
+    <span class="spacer"></span>
+    <span class="st">法线表：外部配置 · 未内嵌</span>
+    <button class="st-btn" onclick="document.getElementById('regionBtn').click()"><span class="ico" data-icon="grid" style="width:10px;height:10px"></span>索引</button>
+  </footer>
+
+</div>
+
+<div class="modal-backdrop" id="regionModal" data-region="S-MODAL">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="区域代号索引">
+    <div class="modal-head">
+      <span class="ico" data-icon="grid" style="color:var(--accent)"></span>
+      <h2>区域代号索引</h2>
+      <span class="sub">点击任意行复制代号 · Esc 关闭</span>
+      <span class="spacer"></span>
+      <button class="icon-btn sm" id="regionClose"><span class="ico" data-icon="close"></span></button>
+    </div>
+    <div class="modal-body">
+      <div class="region-grid" id="regionBody"></div>
+      <div class="note" style="margin-top:12px">
+        代号规则：<b>S-</b> 全局 · <b>M-</b> 形体与上色 · <b>N-</b> 法线 · <b>A-</b> HVA 动画 · <b>R-</b> 渲染器。
+        子区域以点号连接（如 <b>N-TOOLS.TABLE</b>）。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+</body>
+</html>

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-store">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VXL Forge — 设计预览</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js?v=20261202c" defer></script>
+</head>
+<body data-page="index">
+
+<div class="hub">
+
+  <header class="hub-top">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" data-icon="cube"></span>
+      <span class="brand-name">VXL <b>FORGE</b></span>
+      <span class="brand-sub">DESIGN</span>
+    </a>
+    <span class="spacer"></span>
+    <span class="tiny mono muted">v0.1 · 2026-12 · 仅设计</span>
+    <a class="btn sm" href="../docs/design.md"><span class="ico" data-icon="text"></span>设计文档</a>
+    <a class="btn sm primary" href="model.html"><span class="ico" data-icon="cursor"></span>打开 UI 示例</a>
+  </header>
+
+  <header class="hub-header">
+    <div class="hub-eyebrow">DESIGN PREVIEW · MODULAR VXL EDITOR</div>
+    <h1 class="hub-title">VXL <span>Forge</span><br>体素模型编辑器</h1>
+    <p class="hub-sub">
+      面向《命令与征服》系 VXL / HVA / PAL / VPL 资产的可视化编辑器。
+      这里只有<b>架构与 UI 设计</b>：四个工作区、面板解剖、区域代号、插件注册点。
+      不写业务逻辑，方便后续交给其他 agent 逐块实现。
+    </p>
+    <div class="hub-meta">
+      <span class="chip on">Electron + React + TS</span>
+      <span class="chip">three.js 视口</span>
+      <span class="chip">Core 无 DOM</span>
+      <span class="chip">Command + Patch 撤销</span>
+      <span class="chip good">12 packages</span>
+      <span class="chip">4 工作区</span>
+    </div>
+  </header>
+
+  <main class="hub-body">
+
+    <section class="hub-section">
+      <h2>四个工作区 · 点击进入 UI 示例</h2>
+      <div class="cards">
+
+        <a class="card" href="model.html">
+          <div class="card-preview">
+            <canvas data-preview="model"></canvas>
+            <span class="cp-code">M-*</span>
+          </div>
+          <div class="card-body">
+            <div class="card-kicker">WORKSPACE 01 · SHAPE &amp; PAINT</div>
+            <div class="card-title">形体与上色</div>
+            <div class="card-desc">体素增删与上色、256 色调色板、对称笔刷、变换与选区、工程树、控制台。</div>
+            <div class="card-foot">
+              <span class="open">打开示例</span><span class="spacer"></span>
+              <span class="chip">12 区域</span>
+            </div>
+          </div>
+        </a>
+
+        <a class="card" href="normals.html">
+          <div class="card-preview">
+            <canvas data-preview="normal"></canvas>
+            <span class="cp-code">N-*</span>
+          </div>
+          <div class="card-body">
+            <div class="card-kicker">WORKSPACE 02 · NORMALS</div>
+            <div class="card-title">法线编辑</div>
+            <div class="card-desc">245 项方向表、按几何重算、法线笔刷与平滑、分布直方图、健康检查。</div>
+            <div class="card-foot">
+              <span class="open">打开示例</span><span class="spacer"></span>
+              <span class="chip">6 区域</span>
+            </div>
+          </div>
+        </a>
+
+        <a class="card" href="hva.html">
+          <div class="card-preview">
+            <canvas data-preview="hva"></canvas>
+            <span class="cp-code">A-*</span>
+          </div>
+          <div class="card-body">
+            <div class="card-kicker">WORKSPACE 03 · HVA ANIMATION</div>
+            <div class="card-title">HVA 动画</div>
+            <div class="card-desc">节段矩阵、枢轴、关键帧与曲线、逐帧烘焙、实时姿态预览。</div>
+            <div class="card-foot">
+              <span class="open">打开示例</span><span class="spacer"></span>
+              <span class="chip">6 区域</span>
+            </div>
+          </div>
+        </a>
+
+        <a class="card" href="renderer.html">
+          <div class="card-preview">
+            <canvas data-preview="render"></canvas>
+            <span class="cp-code">R-*</span>
+          </div>
+          <div class="card-body">
+            <div class="card-kicker">WORKSPACE 04 · RENDERER</div>
+            <div class="card-title">渲染器</div>
+            <div class="card-desc">游戏还原：8 向 256×256、VPL 查表光照、安全框、渲染队列。</div>
+            <div class="card-foot">
+              <span class="open">打开示例</span><span class="spacer"></span>
+              <span class="chip">9 区域</span>
+            </div>
+          </div>
+        </a>
+
+      </div>
+    </section>
+
+    <section class="hub-section">
+      <h2>骨架与扩展点</h2>
+      <div class="shell-map">
+
+        <div class="map-card">
+          <h3>S-* 全局骨架</h3>
+          <div class="code-list">
+            <div class="cl"><b>S-TOP</b>顶栏：文件、撤销、保存、导出、标注开关</div>
+            <div class="cl"><b>S-TABS</b>四工作区选项卡（路由级切换）</div>
+            <div class="cl"><b>S-STATUS</b>状态栏：坐标、选区、脏标记、插件状态</div>
+            <div class="cl"><b>S-MODAL</b>模态层：区域索引、导出、设置</div>
+            <div class="cl"><b>S-CMD</b>命令面板（Ctrl+K，可执行一切命令）</div>
+            <div class="cl"><b>S-TOAST</b>通知 / 错误浮层</div>
+          </div>
+        </div>
+
+        <div class="map-card">
+          <h3>面板解剖</h3>
+          <div class="code-list">
+            <div class="cl"><b>.HEAD</b>标题 + 区域码 + 面板级动作</div>
+            <div class="cl"><b>.BODY</b>可滚动内容，唯一允许放列表的地方</div>
+            <div class="cl"><b>.FOOT</b>主操作 / 状态摘要（可选）</div>
+            <div class="cl"><b>M-VP</b>工作区前缀 + 面板名</div>
+            <div class="cl"><b>M-VP.TOOLBAR</b>子区域用点号，最多两级</div>
+            <div class="cl"><b>order</b>同区域内按数字排序，插件可插队</div>
+          </div>
+          <div class="note" style="margin-top:10px">
+            插件注册：<b>area</b>（工作区）+ <b>region</b>（代号）+ <b>order</b>（序号），
+            因此“加在 M-EDIT 的 .BODY 末尾”就是一条可执行的需求。
+          </div>
+        </div>
+
+        <div class="map-card" style="grid-column:1/-1">
+          <h3>仓库结构（建议）</h3>
+          <div class="pkg-list">
+            <div><b>packages/core</b><span>领域模型、命令、补丁、撤销、校验 — 不允许 DOM</span></div>
+            <div><b>packages/vxl</b><span>VXL / HVA / PAL / VPL 编解码，纯函数</span></div>
+            <div><b>packages/render</b><span>游戏还原渲染器 + 编辑器视口 + DDA 拾取</span></div>
+            <div><b>packages/ui</b><span>设计系统、docking、区域码注册表、命令面板</span></div>
+            <div><b>packages/workspace-model</b><span>M-* 工作区：笔刷、变换、调色板</span></div>
+            <div><b>packages/workspace-normals</b><span>N-* 工作区：法线表、绘制、统计</span></div>
+            <div><b>packages/workspace-hva</b><span>A-* 工作区：节段、关键帧、曲线</span></div>
+            <div><b>packages/workspace-renderer</b><span>R-* 工作区：相机、灯光、队列</span></div>
+            <div><b>packages/plugin-api</b><span>插件契约：commands / panels / formats / passes</span></div>
+            <div><b>apps/desktop</b><span>Electron 主进程、文件对话框、最近工程</span></div>
+            <div><b>apps/web-preview</b><span>本目录：纯静态 UI 预览（无逻辑）</span></div>
+            <div><b>docs/</b><span>格式笔记、渲染常量、区域码总表、决策记录</span></div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section class="hub-section">
+      <h2>区域代号速查</h2>
+      <table class="legend-table">
+        <thead><tr><th>代号</th><th>名称</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>S-TOP</td><td>全局顶栏</td><td>工程名、保存状态、撤销重做、导出、标注开关</td></tr>
+          <tr><td>S-TABS</td><td>工作区选项卡</td><td>形体与上色 / 法线 / HVA 动画 / 渲染器</td></tr>
+          <tr><td>M-PAL</td><td>调色板</td><td>8 列 × 32 行列优先索引色板、当前色、玩家色段 16–31</td></tr>
+          <tr><td>M-BRUSH</td><td>笔刷</td><td>增加/移除/上色、形状、尺寸、对称、轴向</td></tr>
+          <tr><td>M-VP</td><td>形体视口</td><td>体素编辑主视图、工具条、HUD、三视图</td></tr>
+          <tr><td>M-EDIT</td><td>编辑</td><td>填充、变换、选区、光标坐标</td></tr>
+          <tr><td>M-PROJ</td><td>工程</td><td>工程树、节段、调色板、HVA、校验警告</td></tr>
+          <tr><td>N-TOOLS</td><td>法线工具</td><td>节段、笔刷、视图开关、法线表</td></tr>
+          <tr><td>N-VP</td><td>法线视口</td><td>RGB 法线可视化、绘制、图例</td></tr>
+          <tr><td>N-INSPECT</td><td>法线检查器</td><td>球面预览、索引/向量、体素信息、健康检查</td></tr>
+          <tr><td>A-SECTIONS</td><td>HVA 节段</td><td>片段、节段列表、枢轴、写盘说明</td></tr>
+          <tr><td>A-TIMELINE</td><td>时间轴</td><td>帧标尺、节段轨道、关键帧、曲线</td></tr>
+          <tr><td>R-VP</td><td>渲染视口</td><td>最终画面、安全框、像素网格</td></tr>
+          <tr><td>R-FILMSTRIP</td><td>8 向序列</td><td>8 个方向的缩略预览</td></tr>
+          <tr><td>R-QUEUE</td><td>渲染队列</td><td>批处理任务、进度、输出</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="hub-section">
+      <h2>如何继续提需求</h2>
+      <div class="tip-grid">
+        <div class="tip">
+          <b>1 · 用代号说位置</b>
+          例如“在 <kbd>M-BRUSH</kbd> 的 <kbd>.HEAD</kbd> 右侧加一个‘笔刷预设’下拉”。
+          代号可在任一示例页顶栏的<b>区域代号</b>按钮里查到，点击即复制。
+        </div>
+        <div class="tip">
+          <b>2 · 先标注，再描述</b>
+          打开“区域代号”后，每个区域左上角会出现橙色标签，虚线框就是可插入的边界。
+          适合说“加在 <kbd>M-VP.HUD</kbd> 下面一行”。
+        </div>
+        <div class="tip">
+          <b>3 · 说清功能与状态</b>
+          交互稿只需要：触发入口、可见状态、空状态、禁用条件、快捷键。
+          具体算法与数据结构留给实现 agent，设计文档里只给契约。
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="hub-footer">
+    <span>VXL FORGE · DESIGN PREVIEW</span>
+    <span>仅布局与交互示意 · 不含游戏数据</span>
+    <span>VXL / HVA / PAL / VPL 格式参考：ThomasSneddon/vxl-renderer</span>
+    <span>2026-12</span>
+  </footer>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+</body>
+</html>

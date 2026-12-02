@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-store">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VXL Forge — 渲染器</title>
+<link rel="stylesheet" href="styles.css">
+<script src="app.js?v=20261202c" defer></script>
+</head>
+<body data-page="renderer">
+
+<div class="app">
+
+  <header class="topbar" data-region="S-TOP">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" data-icon="cube"></span>
+      <span class="brand-name">VXL <b>FORGE</b></span>
+      <span class="brand-sub">EDITOR</span>
+    </a>
+    <div class="doc-chip">
+      <span class="dot"></span>
+      <b>grizzly</b>
+      <span class="doc-meta">8 向 · 256²</span>
+      <span class="chip good">预览</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn sm" id="annotateBtn"><span class="ico" data-icon="layers"></span>区域代号</button>
+      <button class="btn sm ghost" id="regionBtn"><span class="ico" data-icon="grid"></span>索引</button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="撤销"><span class="ico" data-icon="undo"></span></button>
+      <button class="icon-btn" title="重做"><span class="ico" data-icon="redo"></span></button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="保存"><span class="ico" data-icon="save"></span></button>
+      <button class="icon-btn" title="导出"><span class="ico" data-icon="download"></span></button>
+      <span class="divider"></span>
+      <button class="icon-btn" title="设置"><span class="ico" data-icon="gear"></span></button>
+    </div>
+  </header>
+
+  <nav class="tabbar" data-region="S-TABS">
+    <a class="tab" href="model.html"><span class="tab-idx">01</span><span class="tab-label">形体与上色</span><span class="tab-en">SHAPE</span></a>
+    <a class="tab" href="normals.html"><span class="tab-idx">02</span><span class="tab-label">法线编辑</span><span class="tab-en">NORMALS</span></a>
+    <a class="tab" href="hva.html"><span class="tab-idx">03</span><span class="tab-label">HVA 动画</span><span class="tab-en">ANIM</span></a>
+    <a class="tab active" href="renderer.html"><span class="tab-idx">04</span><span class="tab-label">渲染器</span><span class="tab-en">RENDER</span></a>
+  </nav>
+
+  <main class="workspace renderer-grid">
+
+    <!-- ------------------------- R-SCENE ------------------------ -->
+    <section class="panel area-scene" data-region="R-SCENE">
+      <div class="panel-head">
+        <span class="panel-title">场景</span>
+        <span class="spacer"></span>
+        <span class="chip good">就绪</span>
+      </div>
+      <div class="panel-body tight">
+
+        <div class="label">装配 <span class="muted" style="text-transform:none;letter-spacing:0">body + turret + barrel</span></div>
+        <div class="tree" style="padding:0">
+          <div class="tree-row active" style="--d:0"><span class="tw">▾</span><span class="tlabel">grizzly</span><span class="tmeta">3 节段</span></div>
+          <div class="tree-row" style="--d:1"><span class="tw"></span><span class="tlabel">grizzly.vxl</span><span class="tmeta">主体</span><span class="ticon" data-icon="eye"></span></div>
+          <div class="tree-row" style="--d:1"><span class="tw"></span><span class="tlabel">grizzlytur.vxl</span><span class="tmeta">炮塔</span><span class="ticon" data-icon="eye"></span></div>
+          <div class="tree-row" style="--d:1"><span class="tw"></span><span class="tlabel">grizzlybar.vxl</span><span class="tmeta">炮管</span><span class="ticon" data-icon="eye"></span></div>
+          <div class="tree-row" style="--d:1"><span class="tw"></span><span class="tlabel">grizzly.hva</span><span class="tmeta">48f</span><span class="ticon" data-icon="film"></span></div>
+        </div>
+
+        <div class="hr"></div>
+
+        <div class="label">相机方向</div>
+        <div class="tool-grid c4" style="gap:3px">
+          <button class="tool center on" style="height:22px;font-size:9.5px">000°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">045°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">090°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">135°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">180°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">225°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">270°</button>
+          <button class="tool center" style="height:22px;font-size:9.5px">315°</button>
+        </div>
+
+        <div class="label">场景开关</div>
+        <label class="switch" style="margin-bottom:6px"><input type="checkbox" checked><span class="track"></span>地面与接触阴影</label>
+        <label class="switch" style="margin-bottom:6px"><input type="checkbox" checked><span class="track"></span>玩家色重映射</label>
+        <label class="switch" style="margin-bottom:6px"><input type="checkbox" checked><span class="track"></span>VPL 光照查表</label>
+        <label class="switch"><input type="checkbox"><span class="track"></span>参考网格</label>
+
+        <div class="label">环境</div>
+        <select class="select"><option>战场 · 黄昏</option><option>战场 · 正午</option><option>雪地</option><option>纯色（透明）</option></select>
+
+        <div class="note" style="margin-top:8px">
+          此工作区输出<b>游戏可用</b>的 8 向 sprite：固定等轴角度、256×256、VPL 查表光照。
+          “艺术渲染”是后续可选插件，不在首版范围。
+        </div>
+      </div>
+    </section>
+
+    <!-- --------------------------- R-VP ------------------------- -->
+    <section class="panel vp" data-region="R-VP">
+      <canvas id="renderCanvas"></canvas>
+
+      <div class="render-frame">
+        <span class="rf-label">256 × 256 · 安全框</span>
+      </div>
+
+      <div class="vp-toolbar">
+        <button class="icon-btn sm on" title="渲染当前帧"><span class="ico" data-icon="camera"></span></button>
+        <button class="icon-btn sm" title="刷新"><span class="ico" data-icon="rotate"></span></button>
+        <span class="sep"></span>
+        <span class="tb-label">等轴</span>
+        <span class="tb-label">256²</span>
+        <span class="tb-label" style="color:var(--accent)">8 向</span>
+        <span class="spacer"></span>
+        <button class="icon-btn sm on" title="安全框"><span class="ico" data-icon="fit"></span></button>
+        <button class="icon-btn sm" title="像素网格"><span class="ico" data-icon="grid"></span></button>
+        <button class="icon-btn sm" title="全屏"><span class="ico" data-icon="image"></span></button>
+      </div>
+
+      <div class="vp-hud">
+        <span class="hud-chip accent"><span class="dot"></span>第 3 帧 · 090°</span>
+        <span class="hud-chip">256 × 256</span>
+        <span class="hud-chip">PNG · 8-bit</span>
+        <span class="hud-chip">12.4 ms</span>
+      </div>
+
+      <div class="vp-topright">
+        <div class="viewcube" title="视图方位">
+          <svg viewBox="0 0 48 48">
+            <path d="M24 6 41 15v18L24 42 7 33V15z" fill="rgba(255,255,255,.04)" stroke="#3a4452"/>
+            <path d="M24 6 41 15l-8.5 4.7L24 15z" fill="rgba(240,166,60,.28)" stroke="#5a5340"/>
+            <path d="M7 15l8.5 4.7L24 15l-8.5-4.7z" fill="rgba(255,255,255,.08)" stroke="#3a4452"/>
+            <path d="M7 15v18l8.5 4.7V19.7z" fill="rgba(0,0,0,.2)" stroke="#3a4452"/>
+            <path d="M41 15v18l-8.5 4.7V19.7z" fill="rgba(0,0,0,.35)" stroke="#3a4452"/>
+            <text x="24" y="34" fill="#8b95a4" font-size="5" text-anchor="middle" font-family="monospace">TOP</text>
+          </svg>
+        </div>
+      </div>
+
+      <div class="normal-legend" style="right:12px;bottom:34px;left:auto">
+        <span class="lg"><i style="background:#ff6b6b"></i>VPL 段 0–7</span>
+        <span class="lg"><i style="background:#f0a63c"></i>8–15</span>
+        <span class="lg"><i style="background:#62c7ff"></i>16–23</span>
+        <span>clamp 31</span>
+      </div>
+    </section>
+
+    <!-- ----------------------- R-SETTINGS ----------------------- -->
+    <section class="panel area-settings" data-region="R-SETTINGS">
+      <div class="panel-head">
+        <span class="panel-title">渲染设置</span>
+        <span class="spacer"></span>
+        <span class="chip">预设 A</span>
+      </div>
+      <div class="panel-body tight">
+
+        <details class="sec" open data-region="R-LIGHT">
+          <summary>灯光<span class="spacer"></span><span class="hint">VPL 兼容</span></summary>
+          <div class="sec-body">
+            <div class="field" style="grid-template-columns:52px 1fr 32px">
+              <label>方位</label><input type="range" min="0" max="360" value="225"><span class="val">225°</span>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr 32px">
+              <label>俯仰</label><input type="range" min="0" max="90" value="48"><span class="val">48°</span>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr 32px">
+              <label>环境</label><input type="range" min="0" max="100" value="26"><span class="val">26</span>
+            </div>
+            <div class="row" style="justify-content:space-between;margin-top:4px">
+              <label class="switch"><input type="checkbox" checked><span class="track"></span>投影阴影</label>
+              <span class="chip">软阴影</span>
+            </div>
+            <div class="row" style="gap:4px;margin-top:6px">
+              <button class="chip on">太阳</button>
+              <button class="chip">补光</button>
+              <button class="chip">环境</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="sec" data-region="R-CAMERA">
+          <summary>相机<span class="spacer"></span><span class="hint">正交等轴</span></summary>
+          <div class="sec-body">
+            <div class="seg" style="margin-bottom:6px">
+              <button class="on accent">等轴</button><button>正交</button><button>透视</button>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr 32px">
+              <label>焦距</label><input type="range" min="10" max="120" value="50"><span class="val">50</span>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr 32px">
+              <label>目标 Z</label><input type="range" min="0" max="40" value="14"><span class="val">14</span>
+            </div>
+            <div class="row" style="gap:4px;margin-top:2px">
+              <span class="chip on">8 向对齐</span>
+              <span class="chip">1/8 步进</span>
+            </div>
+            <div class="note" style="margin-top:7px">
+              等轴常量：<b>sx=(x−y)/√2</b>，<b>sy=(x+y)/√8 − z·√3/2</b>。
+              角度必须严格 45° 步进，才能与游戏 sprite 对齐。
+            </div>
+          </div>
+        </details>
+
+        <details class="sec" data-region="R-POST">
+          <summary>后处理<span class="spacer"></span><span class="hint">像素级</span></summary>
+          <div class="sec-body">
+            <label class="switch" style="margin-bottom:6px"><input type="checkbox" checked><span class="track"></span>最近邻采样</label>
+            <label class="switch" style="margin-bottom:6px"><input type="checkbox"><span class="track"></span>描边</label>
+            <div class="field" style="grid-template-columns:52px 1fr">
+              <label>调色</label>
+              <select class="select"><option>无</option><option>暖化</option><option>冷化</option><option>高对比</option></select>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr">
+              <label>背景</label>
+              <select class="select"><option>天空渐变</option><option>纯黑</option><option>透明</option></select>
+            </div>
+            <label class="switch" style="margin-top:6px"><input type="checkbox" checked><span class="track"></span>抖动（仿 8-bit）</label>
+          </div>
+        </details>
+
+        <details class="sec" open data-region="R-OUTPUT">
+          <summary>输出<span class="spacer"></span><span class="hint">8 张</span></summary>
+          <div class="sec-body">
+            <div class="row" style="gap:4px;margin-bottom:6px">
+              <input class="num" value="256" style="width:52px"><span class="muted">×</span>
+              <input class="num" value="256" style="width:52px">
+              <span class="spacer"></span>
+              <span class="chip">px</span>
+            </div>
+            <div class="seg" style="margin-bottom:6px">
+              <button class="on accent">PNG</button><button>序列</button><button>SHP</button>
+            </div>
+            <div class="field" style="grid-template-columns:52px 1fr">
+              <label>命名</label>
+              <input class="input" value="grizzly_{dir}.png">
+            </div>
+            <div class="row" style="gap:4px;margin-top:4px">
+              <span class="chip">0–7</span><span class="chip">transparent</span><span class="chip">sRGB</span>
+            </div>
+          </div>
+        </details>
+      </div>
+      <div class="panel-foot">
+        <button class="btn sm primary" style="flex:1"><span class="ico" data-icon="camera"></span>渲染当前帧</button>
+        <button class="btn sm"><span class="ico" data-icon="film"></span>渲染 8 向</button>
+      </div>
+    </section>
+
+    <!-- ----------------- R-FILMSTRIP / R-QUEUE ------------------ -->
+    <section class="panel area-queue" data-dock>
+      <div class="dock-head">
+        <button class="dock-tab on" data-tab="film">8 向序列 <span class="chip" style="margin-left:4px">8</span></button>
+        <button class="dock-tab" data-tab="queue">渲染队列 <span class="chip" style="margin-left:4px">3</span></button>
+        <span class="spacer"></span>
+        <span class="tiny muted mono" style="padding-right:6px">grizzly · 256 × 256 · PNG</span>
+        <button class="icon-btn sm" title="全部渲染"><span class="ico" data-icon="play"></span></button>
+        <button class="icon-btn sm" title="打开输出目录"><span class="ico" data-icon="open"></span></button>
+      </div>
+
+      <div class="panel-body flush" data-pane="film" data-region="R-FILMSTRIP">
+        <div class="filmstrip" style="padding:6px">
+          <div class="film active" data-dir="000°"><canvas data-yaw="0"></canvas><div class="fl"><span>000°</span><span>N</span></div></div>
+          <div class="film" data-dir="045°"><canvas data-yaw="45"></canvas><div class="fl"><span>045°</span><span>NE</span></div></div>
+          <div class="film" data-dir="090°"><canvas data-yaw="90"></canvas><div class="fl"><span>090°</span><span>E</span></div></div>
+          <div class="film" data-dir="135°"><canvas data-yaw="135"></canvas><div class="fl"><span>135°</span><span>SE</span></div></div>
+          <div class="film" data-dir="180°"><canvas data-yaw="180"></canvas><div class="fl"><span>180°</span><span>S</span></div></div>
+          <div class="film" data-dir="225°"><canvas data-yaw="225"></canvas><div class="fl"><span>225°</span><span>SW</span></div></div>
+          <div class="film" data-dir="270°"><canvas data-yaw="270"></canvas><div class="fl"><span>270°</span><span>W</span></div></div>
+          <div class="film" data-dir="315°"><canvas data-yaw="315"></canvas><div class="fl"><span>315°</span><span>NW</span></div></div>
+        </div>
+      </div>
+
+      <div class="panel-body flush hide" data-pane="queue" data-region="R-QUEUE">
+        <table class="queue-table">
+          <thead>
+            <tr><th>任务</th><th>范围</th><th>状态</th><th>进度</th><th>输出</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">grizzly · 8 向</td><td>000°–315°</td>
+              <td><span class="chip good">完成</span></td>
+              <td><div class="progress"><i style="width:100%"></i></div></td>
+              <td class="mono">8 张 · 1.2 MB</td>
+              <td><button class="icon-btn sm"><span class="ico" data-icon="open"></span></button></td>
+            </tr>
+            <tr>
+              <td class="name">grizzlytur · 8 向</td><td>000°–315°</td>
+              <td><span class="chip cyan">渲染中</span></td>
+              <td><div class="progress"><i style="width:62%"></i></div></td>
+              <td class="mono">5 / 8</td>
+              <td><button class="icon-btn sm"><span class="ico" data-icon="pause"></span></button></td>
+            </tr>
+            <tr>
+              <td class="name">grizzlybar · 8 向</td><td>000°–315°</td>
+              <td><span class="chip">排队</span></td>
+              <td><div class="progress"><i style="width:0"></i></div></td>
+              <td class="mono">—</td>
+              <td><button class="icon-btn sm"><span class="ico" data-icon="close"></span></button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="statusbar" data-region="S-STATUS">
+    <span class="st"><span class="save-dot"></span><b>grizzly</b></span>
+    <span class="sep"></span>
+    <span class="st"><span class="k">输出</span><b>256 × 256</b></span>
+    <span class="st"><span class="k">方向</span><b>8</b></span>
+    <span class="st"><span class="k">格式</span><b>PNG</b></span>
+    <span class="st"><span class="k">相机</span><b>等轴 45°</b></span>
+    <span class="st"><span class="k">VPL</span><b>clamp 31</b></span>
+    <span class="spacer"></span>
+    <span class="st">GPU 预览 · 12.4 ms/帧</span>
+    <button class="st-btn" onclick="document.getElementById('regionBtn').click()"><span class="ico" data-icon="grid" style="width:10px;height:10px"></span>索引</button>
+  </footer>
+
+</div>
+
+<div class="modal-backdrop" id="regionModal" data-region="S-MODAL">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="区域代号索引">
+    <div class="modal-head">
+      <span class="ico" data-icon="grid" style="color:var(--accent)"></span>
+      <h2>区域代号索引</h2>
+      <span class="sub">点击任意行复制代号 · Esc 关闭</span>
+      <span class="spacer"></span>
+      <button class="icon-btn sm" id="regionClose"><span class="ico" data-icon="close"></span></button>
+    </div>
+    <div class="modal-body">
+      <div class="region-grid" id="regionBody"></div>
+      <div class="note" style="margin-top:12px">
+        代号规则：<b>S-</b> 全局 · <b>M-</b> 形体与上色 · <b>N-</b> 法线 · <b>A-</b> HVA 动画 · <b>R-</b> 渲染器。
+        子区域以点号连接（如 <b>R-QUEUE</b>）。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+</body>
+</html>

@@ -1,0 +1,23 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# deps / build
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# logs / temp
+*.log
+*.tmp
+*.bak
+*~
+
+# local captures and scratch pages
+ui/_shots/
+ui/_*.png
+ui/_*.html
