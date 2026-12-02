@@ -1,10 +1,11 @@
 /* ==========================================================================
-   VXL Forge — preview interaction layer
-   Mock data only. No file I/O, no game data.
+   VXL Forge — browser editor and workspace previews
+   Local VEX projects; game-format tooling is still under development.
    ========================================================================== */
 
 (() => {
   'use strict';
+  const M = window.VFTransform;
 
   /* ------------------------------------------------------------------ icons */
 
@@ -317,6 +318,16 @@
     });
   }
 
+  let importPaletteWithHistory = null;
+
+  function refreshPaletteUI() {
+    const grid = $('#palette');
+    if (grid) { paintPaletteGrid(grid); selectPalette(paletteSel, grid); }
+    const count = $('#palCount');
+    if (count) count.title = PALETTE_NAME + ' · 768 B · 6-bit VGA';
+    window.dispatchEvent(new Event('vf-palette'));
+  }
+
   function applyPalette(bytes, name) {
     if (!bytes || bytes.length !== 768) {
       toast('PAL 文件必须是 768 字节（256 × RGB）');
@@ -324,21 +335,14 @@
     }
     PALETTE = paletteFromBytes(bytes);
     PALETTE_NAME = name || '自定义色板';
-    const grid = $('#palette');
-    if (grid) {
-      paintPaletteGrid(grid);
-      selectPalette(paletteSel, grid);
-    }
-    const count = $('#palCount');
-    if (count) count.title = PALETTE_NAME + ' · 768 B · 6-bit VGA';
     // 换色板后让模型体素重新落到新索引
     if (typeof snapSceneToPalette === 'function') snapSceneToPalette();
-    window.dispatchEvent(new Event('vf-palette'));
+    refreshPaletteUI();
     return true;
   }
 
-  function initPaletteSource() {
-    if (window.VF_PAL_B64) {
+  function initPaletteSource(restored = false) {
+    if (!restored && window.VF_PAL_B64) {
       try {
         const bin = atob(window.VF_PAL_B64);
         const bytes = new Uint8Array(bin.length);
@@ -357,7 +361,7 @@
         if (!file) return;
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
-          if (applyPalette(bytes, file.name)) toast(`已载入 ${file.name} · ${bytes.length} B`);
+          if ((importPaletteWithHistory || applyPalette)(bytes, file.name)) { workspaceDirty = true; syncDocumentUI(); toast(`已载入 ${file.name} · ${bytes.length} B`); }
         } catch (err) {
           toast('读取失败：' + err.message);
         }
@@ -574,24 +578,67 @@
   }
 
   function recomputeNormals(list) {
-    const set = new Set(list.map((v) => v.x + ',' + v.y + ',' + v.z));
+    const set = new Set(list.map((v) => sectionVoxelKey(v.part, v.x, v.y, v.z)));
     const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
     for (const v of list) {
       let n = [0, 0, 1];
       for (const d of dirs) {
-        if (!set.has((v.x + d[0]) + ',' + (v.y + d[1]) + ',' + (v.z + d[2]))) { n = d; break; }
+        if (!set.has(sectionVoxelKey(v.part, v.x + d[0], v.y + d[1], v.z + d[2]))) { n = d; break; }
       }
       v.n = n;
+      delete v.normalCode;
     }
   }
+  function validVector(v) { return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite); }
+  function normalizedTransform(value) {
+    const t = value ? JSON.parse(JSON.stringify(value)) : {};
+    let matrix = t.matrix;
+    if (matrix === undefined) {
+      const position = t.translate || [0,0,0], rotation = t.rotate || [0,0,0], scale = t.scale || [1,1,1];
+      if (![position,rotation,scale].every(validVector)) throw new Error('物体变换参数无效');
+      matrix = M.multiply(M.translation(position), M.multiply(M.rotation([0,0,1],rotation[2]), M.multiply(M.rotation([0,1,0],rotation[1]), M.multiply(M.rotation([1,0,0],rotation[0]),M.scaling(scale)))));
+    }
+    if (!M.valid(matrix)) throw new Error('物体变换矩阵必须包含 12 个有限数值');
+    M.inverse(matrix);
+    return {translate:[0,0,0],rotate:[0,0,0],scale:[1,1,1],...t,matrix:matrix.slice()};
+  }
+  function setObjectMatrix(o, matrix) {
+    if (!M.valid(matrix)) throw new Error('变换结果超出有效范围');
+    M.inverse(matrix);
+    const m=matrix.map(n=>Math.abs(n)<1e-12?0:n);
+    const scale=[Math.hypot(m[0],m[4],m[8]),Math.hypot(m[1],m[5],m[9]),Math.hypot(m[2],m[6],m[10])];
+    // The affine matrix remains authoritative, including non-uniform world scaling.
+    const y=Math.asin(Math.max(-1,Math.min(1,-m[8]/scale[0])));
+    const x=Math.atan2(m[9]/scale[1],m[10]/scale[2]), z=Math.atan2(m[4]/scale[0],m[0]/scale[0]);
+    o.transform={...o.transform,matrix:m,translate:[m[3],m[7],m[11]],rotate:[x,y,z].map(n=>n*180/Math.PI),scale};
+  }
+  const objectMatrix = o => o?.transform?.matrix || M.identity();
+  const worldPoint = (o,p) => M.point(objectMatrix(o),p);
+  const localPoint = (o,p) => M.point(M.inverse(objectMatrix(o)),p);
+  const originWorld = o => worldPoint(o,o.origin);
+  function defaultToolState() { return {cursor:[0,0,0],pivot:'origin',space:'world',cursorSnap:'voxel'}; }
+  function readToolState(value) {
+    const out=defaultToolState();
+    if (validVector(value?.cursor)) out.cursor=value.cursor.slice();
+    if (['origin','cursor','selection'].includes(value?.pivot)) out.pivot=value.pivot;
+    if (['world','local'].includes(value?.space)) out.space=value.space;
+    if (['voxel','face','grid'].includes(value?.cursorSnap)) out.cursorSnap=value.cursorSnap;
+    return out;
+  }
+
   function buildScene(objects) {
     const all = [];
     for (const o of objects) { for (const v of o.voxels) { v.obj = o.id; all.push(v); } }
-    for (const o of objects) if (!o.box) o.box = aabbOf(o.voxels);
+    for (const o of objects) {
+      if (!o.box) o.box = o.voxels.length ? aabbOf(o.voxels) : {mn:[0,0,0],mx:[40,40,40]};
+      if (!o.transform) o.transform=normalizedTransform(o.vexObject?.transform);
+      if (!validVector(o.origin)) o.origin=o.box.mn.map((n,i)=>(n+o.box.mx[i])/2);
+      o.worldBox=M.bounds(objectMatrix(o),o.box);
+    }
     let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
     for (const o of objects) {
-      mn = [Math.min(mn[0], o.box.mn[0]), Math.min(mn[1], o.box.mn[1]), Math.min(mn[2], o.box.mn[2])];
-      mx = [Math.max(mx[0], o.box.mx[0]), Math.max(mx[1], o.box.mx[1]), Math.max(mx[2], o.box.mx[2])];
+      mn = mn.map((n,i)=>Math.min(n,o.worldBox.mn[i]));
+      mx = mx.map((n,i)=>Math.max(n,o.worldBox.mx[i]));
     }
     if (!objects.length) { mn = [0, 0, 0]; mx = [40, 40, 40]; }
     const box = { mn, mx };
@@ -605,6 +652,90 @@
     { id: 'crate', name: '补给箱', kind: 'prop', parts: ['crate'], voxels: CRATE.voxels, box: aabbOf(CRATE.voxels) }
   ]);
 
+
+  /* Same-tab handoff: local view preferences are separate from document data. */
+  const workspaceKey = 'vf.workspace.v1:' + location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1);
+  let workspaceDirty = false;
+  let workspaceName = 'demo-world.vex';
+  let workspaceModelState = null;
+  let captureModelState = null;
+  let workspaceNavigating = false;
+  let workspaceDocument = {};
+  let workspaceTools = defaultToolState();
+  const cloneData = value => JSON.parse(JSON.stringify(value));
+  const sectionVoxelKey = (part, x, y, z) => JSON.stringify([part, x, y, z]);
+
+  // Compare every JSON field, not sums of coordinates: symmetric edits can have identical sums.
+  function sameData(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => sameData(v, b[i]));
+    const keys = Object.keys(a).filter(k => a[k] !== undefined);
+    return keys.length === Object.keys(b).filter(k => b[k] !== undefined).length &&
+      keys.every(k => Object.prototype.hasOwnProperty.call(b, k) && sameData(a[k], b[k]));
+  }
+
+  function syncDocumentUI() {
+    const name = $('#docName') || $('.doc-chip b');
+    if (name) name.textContent = workspaceName;
+    const meta = $('#docMeta') || $('.doc-chip .doc-meta');
+    if (meta) meta.textContent = SCENE.objects.length + ' 物体 · ' + SCENE.all.length + ' 体素';
+    const status = $('#docState') || $('.doc-chip .chip');
+    if (status) { status.textContent = workspaceDirty ? '未保存' : '已打开'; status.classList.toggle('warn',workspaceDirty); status.classList.toggle('good',!workspaceDirty); }
+    if ($('#treeRoot')) $('#treeRoot').textContent = '世界 · ' + workspaceName;
+    if ($('#treeMeta')) $('#treeMeta').textContent = SCENE.objects.length + ' 物体';
+    if ($('#statusFile')) $('#statusFile').textContent = workspaceName;
+  }
+
+  function persistWorkspace() {
+    try {
+      if (captureModelState) workspaceModelState = captureModelState();
+      const snapshot = { version: 1, name: workspaceName, dirty: workspaceDirty, modelState: workspaceModelState,
+        palette: PALETTE, paletteName: PALETTE_NAME, objects: SCENE.objects, document: workspaceDocument, tools: workspaceTools };
+      sessionStorage.setItem(workspaceKey, JSON.stringify(snapshot, (key,value) => key === '_map' || key === 'worldBox' ? undefined : value));
+      return true;
+    } catch (error) { console.warn('[vf] workspace handoff failed', error); return false; }
+  }
+
+  function restoreWorkspace() {
+    try {
+      const text = sessionStorage.getItem(workspaceKey);
+      if (!text) return false;
+      const snapshot = JSON.parse(text);
+      if (snapshot.version !== 1 || !Array.isArray(snapshot.objects) || !snapshot.objects.length ||
+          !Array.isArray(snapshot.palette) || snapshot.palette.length !== 256 ||
+          !snapshot.objects.every(o => Array.isArray(o.parts) && o.parts.length && Array.isArray(o.voxels) && o.box)) throw new Error('Invalid workspace snapshot');
+      SCENE = buildScene(snapshot.objects);
+      PALETTE = snapshot.palette; PALETTE_NAME = snapshot.paletteName;
+      workspaceName = snapshot.name || 'project.vex'; workspaceDirty = !!snapshot.dirty;
+      workspaceModelState = snapshot.modelState || null;
+      workspaceDocument = snapshot.document || {};
+      workspaceTools = readToolState(snapshot.tools || workspaceDocument.editor);
+      return true;
+    } catch (error) { console.warn('[vf] workspace restore failed', error); toast('工程暂存读取失败，请重新打开已保存的 .vex 文件'); return false; }
+  }
+
+  function initWorkspaceNavigation() {
+    document.addEventListener('click', event => {
+      const link = event.target.closest && event.target.closest('a[href]');
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target === '_blank' || link.hasAttribute('download')) return;
+      const next = new URL(link.href, location.href), current = new URL(location.href);
+      if (next.origin !== current.origin || next.pathname.slice(0,next.pathname.lastIndexOf('/')+1) !== current.pathname.slice(0,current.pathname.lastIndexOf('/')+1) || !/\/(index|model|normals|hva|renderer)\.html$/.test(next.pathname)) return;
+      if (!persistWorkspace()) {
+        event.preventDefault();
+        toast('浏览器无法暂存工程，已取消切换。请先导出 .vex 备份，并检查浏览器存储空间。');
+        return;
+      }
+      workspaceNavigating = true;
+    });
+    window.addEventListener('beforeunload', event => {
+      persistWorkspace();
+      if (workspaceDirty && !workspaceNavigating) { event.preventDefault(); event.returnValue = ''; }
+    });
+    window.addEventListener('pagehide', persistWorkspace);
+    window.addEventListener('pageshow', () => { workspaceNavigating = false; });
+  }
 
   /* ---------------------------------------------------------------- normals */
 
@@ -971,7 +1102,7 @@
     const frame = cameraFrame(yaw, pitch);
     const cx = w / 2 + panX;
     const cy = h / 2 + panY;
-    const CENTER = opts.center || CAM_CENTER;
+    const CENTER = opts.center || SCENE.center;
     let CTR = CENTER;
     const centerDist = (p, eye) => Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
 
@@ -1000,7 +1131,7 @@
       scaleRef = Math.min(w, h) / 55;
     } else {
       camDist = opts.dist || 150 / Math.max(0.2, zoom);
-      const s = fitScale(canvas, w, h, opts.fitBox, opts.fitCenter || CENTER) * (opts.dist ? 150 / opts.dist : zoom);
+      const s = fitScale(canvas, w, h, opts.fitBox || SCENE.box, opts.fitCenter || CENTER) * (opts.dist ? 150 / opts.dist : zoom);
       scaleRef = s;
       project = (p) => {
         const dx = p[0] - CTR[0], dy = p[1] - CTR[1], dz = p[2] - CTR[2];
@@ -1028,10 +1159,16 @@
 
     // painter order: far -> near
     const drawList = [];
-    for (const v of opts.voxels || TANK.voxels) {
+    const poseFrames = new Map();
+    for (const v of opts.voxels || SCENE.all) {
+      const object=SCENE.objects.find(o=>o.id===v.obj);
+      if (object?.vexObject?.visible === false) continue;
       const tr = transforms ? transforms[v.part] : null;
-      const c = tr ? tr.pt([v.x + 0.5, v.y + 0.5, v.z + 0.5]) : [v.x + 0.5, v.y + 0.5, v.z + 0.5];
-      drawList.push({ v, tr, depth: depthOf(c), pos: c });
+      const matrix=objectMatrix(object);
+      const key=JSON.stringify([v.obj,v.part]);
+      if(!poseFrames.has(key))poseFrames.set(key,FACES.map(face=>M.normal(matrix,tr?tr.nrm(face.n):face.n)));
+      const c = M.point(matrix,tr ? tr.pt([v.x + 0.5, v.y + 0.5, v.z + 0.5]) : [v.x + 0.5, v.y + 0.5, v.z + 0.5]);
+      drawList.push({ v, tr, matrix, normals:poseFrames.get(key), depth: depthOf(c), pos: c });
     }
     drawList.sort((a, b) => (perspMode ? b.depth - a.depth : a.depth - b.depth));
 
@@ -1046,10 +1183,11 @@
       : [];
     for (const raw of solidBoxes) {
       const b = raw && raw.box ? raw.box : raw;
+      const matrix=raw?.matrix || M.identity();
       const col = raw && raw.active ? 'rgba(255,172,64,.95)' : 'rgba(224,98,60,.9)';
       const cs = [];
       for (let i = 0; i < 8; i++) {
-        cs.push([i & 1 ? b.mx[0] : b.mn[0], i & 2 ? b.mx[1] : b.mn[1], i & 4 ? b.mx[2] : b.mn[2]]);
+        cs.push(M.point(matrix,[i & 1 ? b.mx[0] : b.mn[0], i & 2 ? b.mx[1] : b.mn[1], i & 4 ? b.mx[2] : b.mn[2]]));
       }
       const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
       const NX = [-1, 0, 0], NY = [0, -1, 0], NZ = [0, 0, -1];
@@ -1059,9 +1197,9 @@
         [2, 6, NX, Y], [3, 7, X, Y], [4, 5, NY, Z],
         [4, 6, NX, Z], [5, 7, X, Z], [6, 7, Y, Z]
       ];
-      const c = [(b.mn[0] + b.mx[0]) / 2, (b.mn[1] + b.mx[1]) / 2, (b.mn[2] + b.mx[2]) / 2];
+      const c = M.point(matrix,[(b.mn[0] + b.mx[0]) / 2, (b.mn[1] + b.mx[1]) / 2, (b.mn[2] + b.mx[2]) / 2]);
       const toEye = perspMode && eye ? [eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]] : [frame.view[0], frame.view[1], frame.view[2]];
-      const front = (n) => n[0] * toEye[0] + n[1] * toEye[1] + n[2] * toEye[2] > 1e-6;
+      const front = (n) => { const v=M.normal(matrix,n);return v[0]*toEye[0]+v[1]*toEye[1]+v[2]*toEye[2]>1e-6; };
       const back = [], sil = [];
       for (const [ai, bi, n1, n2] of edges) {
         const f1 = front(n1), f2 = front(n2);
@@ -1082,11 +1220,10 @@
       for (const seg of sil) boxSil.push({ seg, col });
     }
     for (const item of drawList) {
-      const { v, tr } = item;
+      const { v, tr, matrix } = item;
       for (let f = 0; f < 6; f++) {
         const face = FACES[f];
-        let n = face.n;
-        if (tr) n = tr.nrm(n);
+        const n = item.normals[f];
         const dot = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
         const facing = perspMode
           ? n[0] * (eye[0] - item.pos[0]) + n[1] * (eye[1] - item.pos[1]) + n[2] * (eye[2] - item.pos[2])
@@ -1109,6 +1246,7 @@
           const c = face.v[k];
           let p = [v.x + c[0], v.y + c[1], v.z + c[2]];
           if (tr) p = tr.pt(p);
+          p = M.point(matrix,p);
           const q = project(p, item.zc);
           pts.push(q);
           if (k === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
@@ -1147,14 +1285,11 @@
       : [];
     for (const raw of dashBoxes) {
       const b = raw && raw.box ? raw.box : raw;
+      const matrix=raw?.matrix || M.identity();
       const col = raw && raw.active ? 'rgba(255,172,64,.95)' : 'rgba(226,96,58,.9)';
       const pts = [];
       for (let i = 0; i < 8; i++) {
-        pts.push(project([
-          i & 1 ? b.mx[0] : b.mn[0],
-          i & 2 ? b.mx[1] : b.mn[1],
-          i & 4 ? b.mx[2] : b.mn[2]
-        ]));
+        pts.push(project(M.point(matrix,[i & 1 ? b.mx[0] : b.mn[0], i & 2 ? b.mx[1] : b.mn[1], i & 4 ? b.mx[2] : b.mn[2]])));
       }
       const edges = [[0,1],[0,2],[0,4],[1,3],[1,5],[2,3],[2,6],[3,7],[4,5],[4,6],[5,7],[6,7]];
       ctx.save();
@@ -1244,42 +1379,13 @@
     return null;
   }
   function drawOrtho(canvas, axis, opts = {}) {
-    if (!canvas) return;
-    const { ctx, w, h } = fitCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    const voxels = opts.voxels || TANK.voxels;
-
-    let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-    for (const v of voxels) {
-      const a = axis === 'top' ? v.x : v.x;
-      const b = axis === 'top' ? v.y : v.z;
-      minA = Math.min(minA, a); maxA = Math.max(maxA, a);
-      minB = Math.min(minB, b); maxB = Math.max(maxB, b);
-    }
-    const pad = 4;
-    const s = Math.min((w - pad * 2) / (maxA - minA + 1), (h - pad * 2) / (maxB - minB + 1));
-    const ox = (w - (maxA - minA + 1) * s) / 2 - minA * s;
-    const oy = (h - (maxB - minB + 1) * s) / 2;
-
-    const sorted = voxels.slice().sort((a, b) => {
-      if (axis === 'top') return a.z - b.z;
-      if (axis === 'front') return a.y - b.y;
-      return a.x - b.x;
-    });
-    for (const v of sorted) {
-      const a = v.x, b = axis === 'top' ? v.y : v.z;
-      let fill = v.c;
-      if (axis === 'top') fill = shade(v.c, 0.9);
-      else if (axis === 'front') fill = shade(v.c, 1);
-      else fill = shade(v.c, 0.72);
-      ctx.fillStyle = fill;
-      ctx.fillRect(ox + a * s, oy + (maxB - b) * s, s + 0.4, s + 0.4);
-    }
+    const angles={top:[0,Math.PI/2],front:[Math.PI/2,0],right:[0,0]};
+    const [yaw,pitch]=angles[axis] || angles.front;
+    const boxes=SCENE.objects.filter(o=>o.voxels.length&&o.vexObject?.visible!==false).map(o=>M.bounds(objectMatrix(o),aabbOf(o.voxels)));
+    const box=boxes.length?{mn:[0,1,2].map(i=>Math.min(...boxes.map(b=>b.mn[i]))),mx:[0,1,2].map(i=>Math.max(...boxes.map(b=>b.mx[i])))}:SCENE.box;
+    const center=box.mn.map((n,i)=>(n+box.mx[i])/2);
+    drawModel(canvas,{...opts,yaw,pitch,cam:'ortho',edges:false,fitBox:box,fitCenter:center,center});
   }
-
-  /* ------------------------------------------------------ page: model canvas */
-
-  const orbit = { yaw: -0.62, pitch: 0, panX: 0, panY: 0, zoom: 1 };
 
   /* 中键 = 旋转；Shift + 中键 = 平移；滚轮 = 缩放；左键 = 拾取/绘制 */
   function attachOrbit(canvas, render, state = orbit, hooks = {}) {
@@ -1357,7 +1463,14 @@
   function initModelViewport() {
     const canvas = $('#modelCanvas');
     if (!canvas) return;
-    const state = { cam: 'persp', yaw: -0.62, pitch: Math.PI / 6, focal: (() => { const v = Number(localStorage.getItem('vf.focal')); return v >= 12 && v <= 200 ? v : 58; })(), panX: 0, panY: 0, zoom: 1, dist: 150, eye: null, pivot: SCENE.center.slice(), fitBox: SCENE.box, grid: true, snap: false, syncEdit: localStorage.getItem('vf.syncEdit') === '1', mode: 'object', active: 'grizzly', selected: 'grizzly', sel: ['grizzly'] };
+    const state = { cam: 'persp', yaw: -0.62, pitch: Math.PI / 6, focal: (() => { const v = Number(localStorage.getItem('vf.focal')); return v >= 12 && v <= 200 ? v : 58; })(), panX: 0, panY: 0, zoom: 1, dist: 150, eye: null, pivot: SCENE.center.slice(), fitBox: SCENE.box, grid: true, snap: false, syncEdit: localStorage.getItem('vf.syncEdit') === '1', mode: 'object', active: SCENE.objects[0].id, selected: SCENE.objects[0].id, sel: [SCENE.objects[0].id] };
+    if (workspaceModelState) {
+      state.mode = workspaceModelState.mode === 'edit' ? 'edit' : 'object';
+      state.sel = (workspaceModelState.sel || []).filter(id => SCENE.objects.some(o => o.id === id));
+      state.active = state.sel.includes(workspaceModelState.active) ? workspaceModelState.active : state.sel[0] || SCENE.objects[0].id;
+      state.selected = state.active;
+    }
+    captureModelState = () => ({ mode: state.mode, active: state.active, sel: state.sel.slice() });
     const tip = $('#vpTip');
     const stCursor = $('#stCursor');
 
@@ -1439,8 +1552,8 @@
         fitBox: state.fitBox || SCENE.box,
         fitCenter: SCENE.center,
         center: state.pivot,
-        outline: editing ? null : sel.map((o) => ({ box: o.box, active: o.id === state.selected })),
-        outlineSolid: editing ? sel.map((o) => ({ box: o.box, active: o.id === state.selected })) : null,
+        outline: editing ? null : sel.map((o) => ({ box: o.box, matrix: objectMatrix(o), active: o.id === state.selected })),
+        outlineSolid: editing ? sel.map((o) => ({ box: o.box, matrix: objectMatrix(o), active: o.id === state.selected })) : null,
         occludeVoxels: editing ? primary.voxels : null,
         cam: state.cam,
         eye: state.eye,
@@ -1456,6 +1569,8 @@
         faces: faceList
       });
       drawToolGizmo();
+      drawReferenceMarkers();
+      syncPosePanel();
       document.body.classList.toggle('xform-tool-edit', state.mode === 'edit' && state.tool !== 'select');
       const hv = document.getElementById('hudView');
       if (hv) {
@@ -1497,7 +1612,7 @@
     /* 旋转 / 缩放围绕「当前物体中心」：拖拽或滚轮后把该点钉回原屏幕位置 */
     const activePivot = () => {
       const o = SCENE.objects.find((x) => x.id === state.active) || SCENE.objects[0];
-      return [(o.box.mn[0] + o.box.mx[0]) / 2, (o.box.mn[1] + o.box.mx[1]) / 2, (o.box.mn[2] + o.box.mx[2]) / 2];
+      return originWorld(o);
     };
     let dragAnchor = null;
     let justPanned = false;
@@ -1578,12 +1693,12 @@
     function objIndex(obj) {
       if (!obj._map) {
         obj._map = new Map();
-        for (const v of obj.voxels) obj._map.set(voxKey(v.x, v.y, v.z), v);
+        for (const v of obj.voxels) obj._map.set(sectionVoxelKey(v.part, v.x, v.y, v.z), v);
       }
       return obj._map;
     }
 
-    function putVoxel(obj, x, y, z, val) {
+    function putVoxel(obj, x, y, z, val, part = val?.part || obj.parts[0]) {
       const bx = obj.box;
       if (bx) {
         const lo = [Math.ceil(bx.mn[0] - 1e-6), Math.ceil(bx.mn[1] - 1e-6), Math.ceil(bx.mn[2] - 1e-6)];
@@ -1591,7 +1706,7 @@
         if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) return;
       }
       const map = objIndex(obj);
-      const k = voxKey(x, y, z);
+      const k = sectionVoxelKey(part, x, y, z);
       const cur = map.get(k) || null;
       if (!val) {
         if (cur) {
@@ -1601,8 +1716,10 @@
         }
       } else if (cur) {
         cur.c = val.c; cur.ci = val.ci; cur.n = val.n;
+        if (val.normalCode !== undefined) cur.normalCode = val.normalCode;
+        else delete cur.normalCode;
       } else {
-        const nv = { x, y, z, c: val.c, ci: val.ci, n: val.n, part: val.part };
+        const nv = { ...val, x, y, z, part };
         obj.voxels.push(nv);
         map.set(k, nv);
       }
@@ -1611,12 +1728,15 @@
 
     function refreshScene() {
       SCENE = buildScene(SCENE.objects);
+      rebuildObjectTree();
       render();
       const txt = SCENE.all.length.toLocaleString('en-US').replace(/,/g, ' ');
       const hv = document.getElementById('hudVox');
       if (hv) hv.textContent = txt;
       const sv = document.getElementById('statusVox');
       if (sv) sv.textContent = txt;
+      if ($('#docMeta')) $('#docMeta').textContent=SCENE.objects.length+' 物体 · '+SCENE.all.length+' 体素';
+      $$('.mini canvas').forEach(c=>drawOrtho(c,c.dataset.axis));
     }
 
     function syncTreeMeta() {
@@ -1635,7 +1755,7 @@
     }
 
     // ---- 光标模式：选择 / 移动 / 旋转 / 缩放 ----
-    const TOOL_CURSOR = { select: 'crosshair', move: 'move', rotate: 'grab', scale: 'nwse-resize' };
+    const TOOL_CURSOR = { select: 'crosshair', cursor: 'crosshair', move: 'move', rotate: 'grab', scale: 'nwse-resize' };
     const TOOL_KEYS = { object: 'vf.tool.object', edit: 'vf.tool.edit' };
     // 物体模式 / 编辑模式各存一套光标模式，互不干扰
     const TOOL_BY_MODE = {
@@ -1664,18 +1784,14 @@
     document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
       setTool(b.dataset.tool);
       render();
-      const label = { select: '选择 / 绘制', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
+      const label = { select: '选择 / 绘制', cursor: '放置 3D 游标', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
       toast((state.mode === 'edit' ? '编辑模式' : '物体模式') + '光标：' + label);
     }));
 
     const cloneBox = (b) => ({ mn: b.mn.slice(), mx: b.mx.slice() });
-    const cloneVox = (v) => ({ x: v.x, y: v.y, z: v.z, ci: v.ci, c: v.c, n: v.n });
-    function snapSig(o) {
-      let s = 0;
-      for (const v of o.voxels) s += v.x * 3 + v.y * 5 + v.z * 7 + v.ci * 11;
-      return s + ':' + o.voxels.length + ':' + o.box.mn.join(',') + ':' + o.box.mx.join(',');
-    }
-    const snapshotObjs = (objs) => objs.map((o) => ({ id: o.id, box: cloneBox(o.box), voxels: o.voxels.map(cloneVox) }));
+    const cloneVox = (v) => ({ ...v, n: Array.isArray(v.n) ? v.n.slice() : v.n });
+    const sameSnapshot = (a, b) => a.id === b.id && sameData(a.box, b.box) && sameData(a.voxels, b.voxels) && sameData(a.transform,b.transform) && sameData(a.origin,b.origin);
+    const snapshotObjs = (objs) => objs.map((o) => ({ id: o.id, box: cloneBox(o.box), voxels: o.voxels.map(cloneVox), transform: cloneData(o.transform), origin: o.origin.slice() }));
     const refreshXform = () => { refreshScene(); syncBoxInputs(); syncTreeMeta(); };
 
     function restoreSnapshot(snaps) {
@@ -1684,33 +1800,59 @@
         if (!o) continue;
         o.box = cloneBox(s.box);
         o.voxels = s.voxels.map(cloneVox);
+        if (s.transform) o.transform=cloneData(s.transform);
+        if (s.origin) o.origin=s.origin.slice();
         delete o._map;
-        recomputeNormals(o.voxels);
       }
       refreshXform();
     }
 
     const editMode = () => state.mode === 'edit';
 
+    function axisDirection(axis, object = activeObj()) {
+      const v=[0,0,0];v[axis]=1;
+      return workspaceTools.space==='local' && object ? M.normalize(M.vector(objectMatrix(object),v)) : v;
+    }
+    function operationPivot(object, fallback) {
+      if (workspaceTools.pivot==='cursor') return workspaceTools.cursor.slice();
+      if (workspaceTools.pivot==='origin') return originWorld(object);
+      return fallback || unionBox(selObjs()).c;
+    }
+    function gizmoPivot() {
+      const objects=selObjs();
+      if (workspaceTools.pivot==='cursor') return workspaceTools.cursor.slice();
+      if (workspaceTools.pivot==='origin' && activeObj()) return originWorld(activeObj());
+      return objects.length ? unionBox(objects).c : SCENE.center.slice();
+    }
     function shiftObjects(objs, d) {
       for (const o of objs) {
-        o.voxels.forEach((v) => { v.x += d[0]; v.y += d[1]; v.z += d[2]; });
-        if (!editMode()) {
-          o.box.mn = [o.box.mn[0] + d[0], o.box.mn[1] + d[1], o.box.mn[2] + d[2]];
-          o.box.mx = [o.box.mx[0] + d[0], o.box.mx[1] + d[1], o.box.mx[2] + d[2]];
+        if (!editMode()) setObjectMatrix(o,M.multiply(M.translation(d),objectMatrix(o)));
+        else {
+          const local=M.vector(M.inverse(objectMatrix(o)),d).map(Math.round);
+          o.voxels.forEach(v=>{v.x+=local[0];v.y+=local[1];v.z+=local[2];});
+          expandBoxToVoxels(o);delete o._map;
         }
-        delete o._map;
       }
       refreshXform();
     }
-
-    function shiftObjectsAxis(objs, axis, step) {
-      const k = axis === 0 ? 'x' : axis === 1 ? 'y' : 'z';
-      for (const o of objs) {
-        o.voxels.forEach((v) => { v[k] += step; });
-        if (!editMode()) { o.box.mn[axis] += step; o.box.mx[axis] += step; } else { expandBoxToVoxels(o); }
-        delete o._map;
-      }
+    function moveFromDragStart(delta) {
+      const editing = xform.mode === 'edit';
+      // Convert the total gesture once per object; rounding individual events loses sub-cell movement.
+      const offsets = xform.snaps.map(snap => editing
+        ? M.vector(M.inverse(objectMatrix(snap)), delta).map(Math.round) : delta);
+      if (sameData(offsets, xform.moveOffsets)) return;
+      xform.moveOffsets = offsets;
+      xform.moved = true;
+      xform.snaps.forEach((snap, i) => {
+        const o = SCENE.objects.find(object => object.id === snap.id);
+        if (!o) return;
+        if (editing) {
+          const d = offsets[i];
+          o.box = cloneBox(snap.box);
+          o.voxels = snap.voxels.map(v => ({ ...cloneVox(v), x:v.x+d[0], y:v.y+d[1], z:v.z+d[2] }));
+          expandBoxToVoxels(o); delete o._map;
+        } else setObjectMatrix(o, M.multiply(M.translation(delta), objectMatrix(snap)));
+      });
       refreshXform();
     }
 
@@ -1736,105 +1878,54 @@
       o.box = { mn: [mn0, mn1, mn2], mx: [mx0, mx1, mx2] };
     }
 
-    // 连续角度旋转（度）：从快照重算，避免累计漂移；编辑模式不改包围盒
+    // Object transforms update only the pose. Edit transforms explicitly resample local voxels.
     function applyRotate(base, angle, axis, pivot) {
-      const rad = angle * Math.PI / 180, co = Math.cos(rad), si = Math.sin(rad);
+      const reference=base.find(snap=>snap.id===state.active)||base[0];
+      const direction=axisDirection(axis,reference);
       for (const snap of base) {
-        const o = SCENE.objects.find((x) => x.id === snap.id);
-        if (!o) continue;
-        const map = new Map();
-        for (const v of snap.voxels) {
-          const px = v.x + 0.5 - pivot[0], py = v.y + 0.5 - pivot[1], pz = v.z + 0.5 - pivot[2];
-          let nx = px, ny = py, nz = pz;
-          if (axis === 0) { ny = py * co - pz * si; nz = py * si + pz * co; }
-          else if (axis === 1) { nx = px * co + pz * si; nz = pz * co - px * si; }
-          else { nx = px * co - py * si; ny = px * si + py * co; }
-          const X = Math.round(pivot[0] + nx - 0.5), Y = Math.round(pivot[1] + ny - 0.5), Z = Math.round(pivot[2] + nz - 0.5);
-          map.set(X + ',' + Y + ',' + Z, { x: X, y: Y, z: Z, ci: v.ci, c: v.c, n: v.n });
+        const o=SCENE.objects.find(x=>x.id===snap.id);if(!o)continue;
+        const p=operationPivot(snap,pivot), rotation=M.around(M.rotation(direction,angle),p);
+        if (!editMode()) {setObjectMatrix(o,M.multiply(rotation,objectMatrix(snap)));continue;}
+        const local=M.multiply(M.inverse(objectMatrix(snap)),M.multiply(rotation,objectMatrix(snap)));
+        const map=new Map();
+        for(const v of snap.voxels) {
+          const [x,y,z]=M.point(local,[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));
+          map.set(sectionVoxelKey(v.part,x,y,z),{...cloneVox(v),x,y,z});
         }
-        o.voxels = [...map.values()];
-        delete o._map;
-        recomputeNormals(o.voxels);
-        if (!editMode()) {
-          fitBoxToVoxels(o);
-          // 旋转原点钉住：把整数化带来的包围盒中心漂移补回，保证 gizmo 原点不动
-          const cx = (o.box.mn[0] + o.box.mx[0]) / 2, cy = (o.box.mn[1] + o.box.mx[1]) / 2, cz = (o.box.mn[2] + o.box.mx[2]) / 2;
-          const dx = Math.round(pivot[0] - cx), dy = Math.round(pivot[1] - cy), dz = Math.round(pivot[2] - cz);
-          if (dx || dy || dz) {
-            for (const v of o.voxels) { v.x += dx; v.y += dy; v.z += dz; }
-            o.box.mn = [o.box.mn[0] + dx, o.box.mn[1] + dy, o.box.mn[2] + dz];
-            o.box.mx = [o.box.mx[0] + dx, o.box.mx[1] + dy, o.box.mx[2] + dz];
-          }
-        } else {
-          expandBoxToVoxels(o);
-        }
+        o.voxels=[...map.values()];delete o._map;recomputeNormals(o.voxels);expandBoxToVoxels(o);
       }
       refreshXform();
     }
-
-    function scaleEdit(objs, base, factor, axes, pivot) {
-      for (const snap of base) {
-        const o = SCENE.objects.find((x) => x.id === snap.id);
-        if (!o) continue;
-        const map = new Map();
-        for (const v of snap.voxels) {
-          const px = v.x + 0.5 - pivot[0], py = v.y + 0.5 - pivot[1], pz = v.z + 0.5 - pivot[2];
-          const nx = axes.includes(0) ? px * factor : px;
-          const ny = axes.includes(1) ? py * factor : py;
-          const nz = axes.includes(2) ? pz * factor : pz;
-          const X = Math.round(pivot[0] + nx - 0.5), Y = Math.round(pivot[1] + ny - 0.5), Z = Math.round(pivot[2] + nz - 0.5);
-          map.set(X + ',' + Y + ',' + Z, { x: X, y: Y, z: Z, ci: v.ci, c: v.c, n: v.n });
+    function scaledPose(snap,factor,axes,pivot,reference) {
+      const p=operationPivot(snap,pivot), m=objectMatrix(snap);
+      let scale=M.scaling([0,1,2].map(a=>axes.includes(a)?factor:1));
+      if(workspaceTools.space==='local'){
+        const basis=M.identity();
+        for(let a=0;a<3;a++){const d=axisDirection(a,reference);for(let r=0;r<3;r++)basis[r*4+a]=d[r];}
+        scale=M.multiply(basis,M.multiply(scale,M.inverse(basis)));
+      }
+      return M.multiply(M.around(scale,p),m);
+    }
+    function scaleEdit(objs,base,factor,axes,pivot) {
+      const reference=base.find(snap=>snap.id===state.active)||base[0];
+      for(const snap of base) {
+        const o=SCENE.objects.find(x=>x.id===snap.id);if(!o)continue;
+        const local=M.multiply(M.inverse(objectMatrix(snap)),scaledPose(snap,factor,axes,pivot,reference));
+        const map=new Map();
+        for(const v of snap.voxels) {
+          const [x,y,z]=M.point(local,[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));
+          map.set(sectionVoxelKey(v.part,x,y,z),{...cloneVox(v),x,y,z});
         }
-        o.voxels = [...map.values()];
-        delete o._map;
-        recomputeNormals(o.voxels);
-        expandBoxToVoxels(o);
+        o.voxels=[...map.values()];delete o._map;recomputeNormals(o.voxels);expandBoxToVoxels(o);
       }
       refreshXform();
     }
-
-    function scaleObjectsTo(base, factor, axes) {
-      for (const snap of base) {
-        const o = SCENE.objects.find((x) => x.id === snap.id);
-        if (!o) continue;
-        const mn = snap.box.mn.slice();
-        const size = [snap.box.mx[0] - mn[0], snap.box.mx[1] - mn[1], snap.box.mx[2] - mn[2]];
-        const n = [0, 1, 2].map((i) => (axes.includes(i) ? Math.max(1, Math.min(200, Math.round(size[i] * factor))) : size[i]));
-        const mx = [mn[0] + n[0], mn[1] + n[1], mn[2] + n[2]];
-        o.box = { mn, mx };
-        o.voxels = snap.voxels
-          .filter((v) => v.x >= mn[0] && v.x < mx[0] && v.y >= mn[1] && v.y < mx[1] && v.z >= mn[2] && v.z < mx[2])
-          .map(cloneVox);
-        delete o._map;
-        recomputeNormals(o.voxels);
-      }
-      refreshXform();
-    }
-
-    function scaleObjects(objs, step) {
-      if (editMode()) {
-        for (const o of objs) {
-          const f = Math.max(0.1, Math.min(10, 1 + step * 0.1));
-          const map = new Map();
-          for (const v of o.voxels) {
-            const X = Math.round(v.x * f), Y = Math.round(v.y * f), Z = Math.round(v.z * f);
-            map.set(X + ',' + Y + ',' + Z, { x: X, y: Y, z: Z, ci: v.ci, c: v.c, n: v.n });
-          }
-          o.voxels = [...map.values()];
-          delete o._map;
-          recomputeNormals(o.voxels);
-        }
-        refreshXform();
-        return;
-      }
-      for (const o of objs) {
-        const size = [o.box.mx[0] - o.box.mn[0], o.box.mx[1] - o.box.mn[1], o.box.mx[2] - o.box.mn[2]];
-        const ns = size.map((s) => Math.max(1, Math.min(200, s + step)));
-        o.box.mx = [o.box.mn[0] + ns[0], o.box.mn[1] + ns[1], o.box.mn[2] + ns[2]];
-        o.voxels = o.voxels.filter((v) => v.x >= o.box.mn[0] && v.x < o.box.mx[0] && v.y >= o.box.mn[1] && v.y < o.box.mx[1] && v.z >= o.box.mn[2] && v.z < o.box.mx[2]);
-        delete o._map;
-        recomputeNormals(o.voxels);
-      }
+    function scaleObjectsTo(base,factor,axes) {
+      const pivot=xform?.pivot || gizmoPivot();
+      const reference=base.find(snap=>snap.id===state.active)||base[0];
+      const poses=base.map(snap=>({snap,matrix:scaledPose(snap,factor,axes,pivot,reference)}));
+      if(poses.some(({matrix})=>[0,1,2].some(a=>Math.hypot(matrix[a],matrix[4+a],matrix[8+a])<0.001))) {toast('缩放过小，已保留原姿态');return;}
+      for(const {snap,matrix} of poses){const o=SCENE.objects.find(x=>x.id===snap.id);if(o)setObjectMatrix(o,matrix);}
       refreshXform();
     }
 
@@ -1854,16 +1945,17 @@
       const nowObjs = selObjs();
       const same = nowObjs.length === x.snaps.length && nowObjs.every((o) => {
         const b = x.snaps.find((sn) => sn.id === o.id);
-        return b && snapSig(b) === snapSig(o);
+        return b && sameSnapshot(b, o);
       });
       if (same) return;
       const after = snapshotObjs(nowObjs);
       const label = { move: '移动物体', rotate: '旋转物体', scale: '缩放物体' }[x.tool] || '变换物体';
       pushHistory({ label, undo: () => restoreSnapshot(x.snaps), redo: () => restoreSnapshot(after) });
     }
-    function endXform() { finishXform(false); }
+    function endXform(e) { finishXform(e?.type === 'pointercancel'); }
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && xform) { e.preventDefault(); finishXform(true); }
+      if (e.key === 'Escape' && xform) { e.preventDefault(); finishXform(true); render(); }
+      else if (e.key === 'Escape' && state.tool === 'cursor') { setTool('select'); render(); }
     });
 
     function onXformMove(e) {
@@ -1878,23 +1970,28 @@
       const objs = selObjs();
       if (!objs.length) return;
       if (!xform.snaps) xform.snaps = snapshotObjs(objs);
-      const cam = canvas._cam || {};
-      const s = cam.s || cam.scale || 20;
       if (xform.tool === 'move') {
+        const tx = e.clientX - xform.sx, ty = e.clientY - xform.sy;
+        const quantize = xform.mode === 'edit' ? n => n : Math.round;
         if (xform.axis != null && xform.dir) {
-          const d = (dx * xform.dir[0] + dy * xform.dir[1]) / s;
-          xform.accX = (xform.accX || 0) + d;
-          const st = Math.round(xform.accX);
-          if (st) { xform.accX -= st; xform.moved = true; shiftObjectsAxis(objs, xform.axis, st); }
+          const distance = quantize((tx*xform.dir[0] + ty*xform.dir[1]) / xform.moveScale);
+          moveFromDragStart(xform.moveAxes[xform.axis].map(n => n*distance));
+        } else if (xform.plane) {
+          const dirs = xform.plane.map(a => xform.moveAxes[a]), vectors = xform.planeVectors;
+          const det=vectors[0][0]*vectors[1][1]-vectors[1][0]*vectors[0][1];
+          if(Math.abs(det)<1e-6)return;
+          const a = quantize((tx*vectors[1][1]-ty*vectors[1][0])/det);
+          const b = quantize((ty*vectors[0][0]-tx*vectors[0][1])/det);
+          moveFromDragStart(dirs[0].map((n,i) => n*a+dirs[1][i]*b));
         } else {
-          const fr = cameraFrame(state.yaw, state.pitch);
+          const fr = xform.moveFrame;
           const fx = -fr.view[0], fy = -fr.view[1];
           const len = Math.hypot(fx, fy) || 1;
           const fwd = [fx / len, fy / len];
-          xform.accX = (xform.accX || 0) + fr.right[0] * (dx / s) + fwd[0] * (-dy / s);
-          xform.accY = (xform.accY || 0) + fr.right[1] * (dx / s) + fwd[1] * (-dy / s);
-          const stepX = Math.round(xform.accX), stepY = Math.round(xform.accY);
-          if (stepX || stepY) { xform.accX -= stepX; xform.accY -= stepY; xform.moved = true; shiftObjects(objs, [stepX, stepY, 0]); }
+          moveFromDragStart([
+            quantize((fr.right[0]*tx-fwd[0]*ty)/xform.moveScale),
+            quantize((fr.right[1]*tx-fwd[1]*ty)/xform.moveScale), 0
+          ]);
         }
       } else if (xform.tool === 'rotate') {
         let da = 0;
@@ -1927,7 +2024,7 @@
         if (steps !== (xform.steps || 0)) {
           xform.steps = steps;
           xform.moved = true;
-          const factor = Math.pow(1.1, steps);
+          const factor = Math.max(0.01,Math.min(100,Math.pow(1.1,steps)));
           const axes = xform.axis != null ? [xform.axis] : [0, 1, 2];
           if (editMode()) scaleEdit(selObjs(), xform.snaps, factor, axes, xform.pivot);
           else scaleObjectsTo(xform.snaps, factor, axes);
@@ -1942,14 +2039,26 @@
       const g = canvas._gizmo;
       xform = {
         tool: state.tool,
+        mode: state.mode,
+        moveScale: canvas._cam?.scale || 20,
+        moveAxes: [0,1,2].map(a => axisDirection(a)),
+        moveFrame: cameraFrame(state.yaw, state.pitch),
         axis: handle && handle.axis != null ? handle.axis : null,
         handle: hk,
+        plane: handle?.plane || null,
         dir: handle && handle.dx != null ? [handle.dx, handle.dy] : null,
         lastAng: hk === 'ring' && g ? (() => { const rr = canvas.getBoundingClientRect(); return Math.atan2(e.clientY - (rr.top + g.screen[1]), e.clientX - (rr.left + g.screen[0])); })() : null,
         id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY,
         accX: 0, accY: 0, moved: false, started: false, snaps: null,
-        pivot: g ? g.pivot.slice() : unionBox(objs).c, angle: 0, steps: 0
+        pivot: g ? g.pivot.slice() : gizmoPivot(), angle: 0, steps: 0
       };
+      if (xform.plane) {
+        const origin = canvas._project(xform.pivot);
+        xform.planeVectors = xform.plane.map(a => {
+          const p = canvas._project(xform.pivot.map((n,i) => n+xform.moveAxes[a][i]));
+          return [p[0]-origin[0],p[1]-origin[1]];
+        });
+      }
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       canvas.style.cursor = 'grabbing';
       canvas.addEventListener('pointermove', onXformMove, true);
@@ -1966,27 +2075,27 @@
 
     function unionBox(objs) {
       const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
-      for (const o of objs) for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], o.box.mn[i]); mx[i] = Math.max(mx[i], o.box.mx[i]); }
+      for (const o of objs) { const b=M.bounds(objectMatrix(o),o.box);for(let i=0;i<3;i++){mn[i]=Math.min(mn[i],b.mn[i]);mx[i]=Math.max(mx[i],b.mx[i]);} }
       return { mn, mx, c: [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2] };
     }
 
     function drawToolGizmo() {
       gizmoHits = [];
-      if (state.tool === 'select') return;
+      if (state.tool === 'select' || state.tool === 'cursor') { canvas._gizmo=null; return; }
       const objs = selObjs();
       if (!objs.length) return;
       const proj = canvas._project;
       if (!proj) return;
       const ctx = canvas.getContext('2d');
       const ub = unionBox(objs);
-      const piv = (xform && xform.tool === 'rotate' && xform.pivot) ? xform.pivot : ub.c;
+      const piv = xform?.pivot || gizmoPivot();
       const pc = proj(piv);
       if (!pc) return;
       const L = 60;
       const ends = [];
       const FALL = [[1, 0.15], [0.45, -0.9], [-0.55, -0.85]];
       for (let a = 0; a < 3; a++) {
-        const d = [0, 0, 0]; d[a] = 14;
+        const d = axisDirection(a).map(n=>n*14);
         const q = proj([piv[0] + d[0], piv[1] + d[1], piv[2] + d[2]]);
         let dx = q ? q[0] - pc[0] : 0, dy = q ? q[1] - pc[1] : 0;
         let len = Math.hypot(dx, dy);
@@ -2008,7 +2117,8 @@
           ctx.strokeStyle = `rgba(${rgb},${isHi(a) ? 1 : 0.86})`;
           ctx.lineWidth = isHi(a) ? 3.4 : 2;
           ctx.beginPath();
-          const u = UI[a], v = VI[a];
+          const orient = vec => workspaceTools.space==='local' && activeObj() ? M.normalize(M.vector(objectMatrix(activeObj()),vec)) : vec;
+          const u = orient(UI[a]), v = orient(VI[a]);
           const rel = [];
           let maxR = 0;
           for (let t = 0; t <= 48; t++) {
@@ -2134,33 +2244,6 @@
       return best;
     }
 
-    function scaleObjectsAxis(objs, axis, step) {
-      for (const o of objs) {
-        const mn = o.box.mn.slice(), mx = o.box.mx.slice();
-        if (editMode()) {
-          const f = Math.max(0.2, Math.min(5, 1 + step * 0.1));
-          const map = new Map();
-          for (const v of o.voxels) {
-            const p = [v.x, v.y, v.z];
-            p[axis] = Math.round(p[axis] * f);
-            map.set(p.join(','), { x: p[0], y: p[1], z: p[2], ci: v.ci, c: v.c, n: v.n });
-          }
-          o.voxels = [...map.values()];
-          delete o._map;
-          recomputeNormals(o.voxels);
-          expandBoxToVoxels(o);
-          continue;
-        }
-        const n = Math.max(1, Math.min(200, mx[axis] - mn[axis] + step));
-        mx[axis] = mn[axis] + n;
-        o.box.mx = mx;
-        o.voxels = o.voxels.filter((v) => v.x >= mn[0] && v.x < mx[0] && v.y >= mn[1] && v.y < mx[1] && v.z >= mn[2] && v.z < mx[2]);
-        delete o._map;
-        recomputeNormals(o.voxels);
-      }
-      refreshXform();
-    }
-
     let stroke = null;
     let painting = false;
     let strokeStart = null;
@@ -2173,29 +2256,31 @@
     const ghostFacesOf = (h) => {
       if (h.wall) return [];
       const fr = cameraFrame(state.yaw, state.pitch);
-      const cx = h.x + 0.5, cy = h.y + 0.5, cz = h.z + 0.5;
+      const object=objById(h.obj);
+      const [cx,cy,cz]=worldPoint(object,[h.x+0.5,h.y+0.5,h.z+0.5]);
       const toEye = state.eye
         ? [state.eye[0] - cx, state.eye[1] - cy, state.eye[2] - cz]
         : fr.view;
       const out = [];
       FACES.forEach((f, fi) => {
-        const dot = f.n[0] * toEye[0] + f.n[1] * toEye[1] + f.n[2] * toEye[2];
+        const normal=M.normal(objectMatrix(object),f.n);
+        const dot = normal[0]*toEye[0]+normal[1]*toEye[1]+normal[2]*toEye[2];
         if (dot <= 0.02) return;
-        const poly = f.v.map((q) => canvas._project([h.x + q[0], h.y + q[1], h.z + q[2]]));
+        const poly = f.v.map((q) => canvas._project(worldPoint(object,[h.x + q[0], h.y + q[1], h.z + q[2]])));
         if (poly.some((p) => !p)) return;
-        out.push({ x: h.x, y: h.y, z: h.z, face: fi, part: h.part, poly });
+        out.push({ x: h.x, y: h.y, z: h.z, face: fi, part: h.part, obj: h.obj, poly });
       });
       return out;
     };
 
     function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; }
 
-    function recordChange(obj, x, y, z) {
+    function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
-      const k = obj.id + ':' + voxKey(x, y, z);
+      const k = obj.id + ':' + sectionVoxelKey(part, x, y, z);
       if (stroke.has(k)) return;
-      const cur = objIndex(obj).get(voxKey(x, y, z));
-      stroke.set(k, { objId: obj.id, x, y, z, before: cur ? { ...cur } : null });
+      const cur = objIndex(obj).get(sectionVoxelKey(part, x, y, z));
+      stroke.set(k, { objId: obj.id, part, x, y, z, before: cur ? cloneVox(cur) : null });
     }
 
     window.__brush = () => ({ undo: undoStack.length, redo: redoStack.length, voxels: SCENE.all.length, brush: JSON.parse(JSON.stringify(brush)) });
@@ -2205,8 +2290,8 @@
       if (!stroke.size) { stroke = null; return; }
       const changes = [...stroke.values()];
       changes.forEach((c) => {
-        const v = objIndex(objById(c.objId)).get(voxKey(c.x, c.y, c.z));
-        c.after = v ? { ...v } : null;
+        const v = objIndex(objById(c.objId)).get(sectionVoxelKey(c.part, c.x, c.y, c.z));
+        c.after = v ? cloneVox(v) : null;
       });
       pushHistory({
         label: `笔刷 · ${changes.length} 体素`,
@@ -2219,6 +2304,7 @@
     }
 
     function pushHistory(cmd) {
+      workspaceDirty = true;
       undoStack.push(cmd);
       if (undoStack.length > 120) undoStack.shift();
       redoStack.length = 0;
@@ -2230,7 +2316,7 @@
     function applyChange(c, which) {
       const obj = objById(c.objId);
       const v = c[which];
-      putVoxel(obj, c.x, c.y, c.z, v ? { ...v, part: v.part || obj.parts[0] } : null);
+      putVoxel(obj, c.x, c.y, c.z, v ? cloneVox(v) : null, c.part);
     }
 
     function syncUndoButtons() {
@@ -2240,6 +2326,7 @@
     }
 
     function markDirty() {
+      workspaceDirty = true;
       const st = document.getElementById('docState');
       if (!st) return;
       st.textContent = '未保存';
@@ -2272,14 +2359,18 @@
     function faceNormal(idx) { return FACES[idx] ? FACES[idx].n : [0, 0, 1]; }
 
     function mirrorCells(cells, bb) {
-      const out = cells.slice();
       if (!bb) { const ob = activeObj(); bb = ob ? ob.box : SCENE.box; }
-      const cx = (bb.mn[0] + bb.mx[0]) / 2, cy = (bb.mn[1] + bb.mx[1]) / 2, cz = (bb.mn[2] + bb.mx[2]) / 2;
-      cells.forEach(([x, y, z]) => {
-        if (brush.sym.x) out.push([Math.round(2 * cx - x - 1), y, z]);
-        if (brush.sym.y) out.push([x, Math.round(2 * cy - y - 1), z]);
-        if (brush.sym.z) out.push([x, y, Math.round(2 * cz - z - 1)]);
-      });
+      const axes = [0,1,2].filter(a => brush.sym[['x','y','z'][a]]);
+      const out = [], seen = new Set();
+      // Each enabled axis doubles the combinations, including XY, XZ, YZ and XYZ.
+      for (const cell of cells) for (let mask=0; mask<(1<<axes.length); mask++) {
+        const c = cell.slice();
+        axes.forEach((a,i) => {
+          if (mask & (1<<i)) c[a] = Math.round(bb.mn[a]+bb.mx[a]-cell[a]-1);
+        });
+        const key = voxKey(...c);
+        if (!seen.has(key)) { seen.add(key); out.push(c); }
+      }
       return out;
     }
 
@@ -2292,8 +2383,9 @@
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
         for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
       }
-      const s = Math.max(1, Math.min(12, brush.size));
-      const half = (s - 1) / 2;
+      const s = Math.max(1, Math.min(12, Math.round(brush.size)));
+      // Exactly s cells per axis. Even sizes share the box brush's negative-side bias.
+      const lo = -Math.floor(s/2), hi = Math.floor((s-1)/2);
       const cells = [];
       if (brush.shape === 'line') {
         const a = strokeStart || base;
@@ -2308,37 +2400,29 @@
         }
       } else if (brush.shape === 'plane') {
         const ai = n[0] ? 0 : n[1] ? 1 : 2;
-        for (let du = Math.floor(-half); du <= Math.ceil(half); du++)
-          for (let dv = Math.floor(-half); dv <= Math.ceil(half); dv++) {
+        const axes = [0, 1, 2].filter(i => i !== ai);
+        for (let du = lo; du <= hi; du++)
+          for (let dv = lo; dv <= hi; dv++) {
             const c = base.slice();
-            const axes = [0, 1, 2].filter((i) => i !== ai);
             c[axes[0]] += du; c[axes[1]] += dv;
             cells.push(c);
           }
       } else if (brush.shape === 'sphere') {
-        const r = s / 2;
-        for (let dx = -r; dx <= r; dx++)
-          for (let dy = -r; dy <= r; dy++)
-            for (let dz = -r; dz <= r; dz++) {
-              if (dx * dx + dy * dy + dz * dz > r * r + 0.01) continue;
-              cells.push([Math.round(base[0] + dx), Math.round(base[1] + dy), Math.round(base[2] + dz)]);
+        const r = s/2, center = (lo+hi)/2;
+        for (let dx = lo; dx <= hi; dx++)
+          for (let dy = lo; dy <= hi; dy++)
+            for (let dz = lo; dz <= hi; dz++) {
+              if ((dx-center)**2 + (dy-center)**2 + (dz-center)**2 > r*r) continue;
+              cells.push([base[0]+dx, base[1]+dy, base[2]+dz]);
             }
       } else {
-        const lo = -Math.floor(s / 2), hi = Math.floor((s - 1) / 2);
         for (let dx = lo; dx <= hi; dx++)
           for (let dy = lo; dy <= hi; dy++)
             for (let dz = lo; dz <= hi; dz++)
               cells.push([base[0] + dx, base[1] + dy, base[2] + dz]);
       }
-      const seen = new Set();
       const mbox = (objById(h.obj) || activeObj() || {}).box;
-      return mirrorCells(cells, mbox).filter(([x, y, z]) => {
-        if (x < 0 || y < 0 || z < 0 || x > 63 || y > 63 || z > 63) return false;
-        const k = voxKey(x, y, z);
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
+      return mirrorCells(cells, mbox);
     }
 
     // 编辑模式：射线打到包围盒内壁时，命中贴身的那一格（用于在空边界上放体素）
@@ -2367,7 +2451,8 @@
         oz = cm.center[2] + fr.right[2] * u + fr.up[2] * v + fr.view[2] * 400;
         dx = -fr.view[0]; dy = -fr.view[1]; dz = -fr.view[2];
       }
-      const org = [ox, oy, oz], dir = [dx, dy, dz];
+      const inv=M.inverse(objectMatrix(o));
+      const org=M.point(inv,[ox,oy,oz]), dir=M.vector(inv,[dx,dy,dz]);
       let t0 = -Infinity, t1 = Infinity, exitAxis = -1;
       for (let a = 0; a < 3; a++) {
         if (Math.abs(dir[a]) < 1e-9) {
@@ -2395,8 +2480,8 @@
       ];
       const fi = FACES.findIndex((f) => f.n[0] === n[0] && f.n[1] === n[1] && f.n[2] === n[2]);
       const face = fi >= 0 ? fi : 4;
-      const poly = FACES[face].v.map((q) => canvas._project([cell[0] + q[0], cell[1] + q[1], cell[2] + q[2]]));
-      return { x: cell[0], y: cell[1], z: cell[2], face, part: o.parts[0], wall: true, poly };
+      const poly = FACES[face].v.map((q) => canvas._project(worldPoint(o,[cell[0] + q[0], cell[1] + q[1], cell[2] + q[2]])));
+      return { x: cell[0], y: cell[1], z: cell[2], face, part: o.parts[0], obj: o.id, wall: true, poly };
     }
 
     function pickAny(px, py, ignore) {
@@ -2408,12 +2493,9 @@
     }
     function voxelAt(h) {
       if (!h) return null;
-      const k = voxKey(h.x, h.y, h.z);
-      for (const o of SCENE.objects) {
-        const v = objIndex(o).get(k);
-        if (v) return v;
-      }
-      return null;
+      const k = sectionVoxelKey(h.part, h.x, h.y, h.z);
+      const object = SCENE.objects.find(o => o.id === h.obj);
+      return object ? objIndex(object).get(k) || null : null;
     }
 
     function eyedrop(px, py) {
@@ -2445,15 +2527,18 @@
         const part = t.parts.includes(h.part) ? h.part : t.parts[0];
         cells.forEach(([x0, y0, z0]) => {
           const x = x0 + off[0], y = y0 + off[1], z = z0 + off[2];
-          recordChange(t, x, y, z);
+          // Clip after sync-edit offsets, against both the target's box and VEX's byte coordinates.
+          if (![x,y,z].every((v,a) => Number.isInteger(v) && v>=0 && v<=255 &&
+              (!t.box || (v>=Math.ceil(t.box.mn[a]-1e-6) && v<Math.ceil(t.box.mx[a]-1e-6))))) return;
+          recordChange(t, x, y, z, part);
           if (effMode() === 'add') {
             putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: n.slice(), part });
             if (painting) strokeIgnore.add(x + ',' + y + ',' + z);
           } else if (effMode() === 'remove') {
-            putVoxel(t, x, y, z, null);
+            putVoxel(t, x, y, z, null, part);
           } else {
-            const cur = objIndex(t).get(voxKey(x, y, z));
-            if (cur) putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: cur.n, part });
+            const cur = objIndex(t).get(sectionVoxelKey(part, x, y, z));
+            if (cur) putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
           }
         });
       }
@@ -2543,12 +2628,12 @@
     function beginVoxelDrag(e) {
       const o = activeObj();
       if (!o || !hover) return false;
-      const cell = o.voxels.find((v) => v.x === hover.x && v.y === hover.y && v.z === hover.z);
+      const cell = o.voxels.find((v) => v.part === hover.part && v.x === hover.x && v.y === hover.y && v.z === hover.z);
       if (!cell) return false;
       const rect = canvas.getBoundingClientRect();
       voxDrag = {
         o, id: e.pointerId, x: e.clientX, y: e.clientY,
-        cell: { ...cell },
+        cell: cloneVox(cell),
         base: o.voxels.map(cloneVox),
         px: e.clientX - rect.left, py: e.clientY - rect.top,
         axis: null, steps: 0, moved: false
@@ -2568,8 +2653,8 @@
       const size = [b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2]];
       const map = new Map();
       for (const v of d.base) {
-        if (v.x === d.cell.x && v.y === d.cell.y && v.z === d.cell.z) continue;
-        map.set(v.x + ',' + v.y + ',' + v.z, v);
+        if (v.part === d.cell.part && v.x === d.cell.x && v.y === d.cell.y && v.z === d.cell.z) continue;
+        map.set(sectionVoxelKey(v.part, v.x, v.y, v.z), cloneVox(v));
       }
       let tx = d.cell.x, ty = d.cell.y, tz = d.cell.z;
       if (d.steps) {
@@ -2578,12 +2663,12 @@
         else tz = wrapIdx(d.cell.z + d.steps, b.mn[2], size[2]);
       }
       // 目标格被占用时不覆盖，保持原格（环绕路径被挡住）
-      if (map.has(tx + ',' + ty + ',' + tz)) { tx = d.cell.x; ty = d.cell.y; tz = d.cell.z; }
-      map.set(tx + ',' + ty + ',' + tz, { x: tx, y: ty, z: tz, ci: d.cell.ci, c: d.cell.c, n: d.cell.n });
-      o.voxels = [...map.values()];
-      delete o._map;
-      recomputeNormals(o.voxels);
+      if (map.has(sectionVoxelKey(d.cell.part, tx, ty, tz))) { tx = d.cell.x; ty = d.cell.y; tz = d.cell.z; }
       d.moved = tx !== d.cell.x || ty !== d.cell.y || tz !== d.cell.z;
+      map.set(sectionVoxelKey(d.cell.part, tx, ty, tz), { ...cloneVox(d.cell), x: tx, y: ty, z: tz });
+      o.voxels = d.moved ? [...map.values()] : d.base.map(cloneVox);
+      delete o._map;
+      if (d.moved) recomputeNormals(o.voxels);
       refreshXform();
     }
 
@@ -2595,13 +2680,13 @@
       const proj = canvas._project;
       if (!proj) return;
       const piv = [d.cell.x + 0.5, d.cell.y + 0.5, d.cell.z + 0.5];
-      const p0 = proj(piv);
+      const p0 = proj(worldPoint(d.o,piv));
       if (!p0) return;
       let best = null;
       for (let a = 0; a < 3; a++) {
         const u = [0, 0, 0];
         u[a] = 1;
-        const p1 = proj([piv[0] + u[0], piv[1] + u[1], piv[2] + u[2]]);
+        const p1 = proj(worldPoint(d.o,[piv[0] + u[0], piv[1] + u[1], piv[2] + u[2]]));
         if (!p1) continue;
         const ex = p1[0] - p0[0], ey = p1[1] - p0[1];
         const len = Math.hypot(ex, ey);
@@ -2626,6 +2711,7 @@
       canvas.removeEventListener('pointerup', endVoxDrag, true);
       canvas.removeEventListener('pointercancel', endVoxDrag, true);
       try { if (canvas.hasPointerCapture(d.id)) canvas.releasePointerCapture(d.id); } catch (_) {}
+      if (e?.type === 'pointercancel') { d.o.voxels = d.base.map(cloneVox); delete d.o._map; refreshXform(); return; }
       if (!d.moved) return;
       const before = [{ id: d.o.id, box: cloneBox(d.o.box), voxels: d.base }];
       const after = snapshotObjs([d.o]);
@@ -2791,6 +2877,7 @@
       },
       onPick: (e) => {
         const rect = canvas.getBoundingClientRect();
+        if (state.tool === 'cursor') { placeCursor(e); return; }
         if (e.altKey) { eyedrop(e.clientX - rect.left, e.clientY - rect.top); return; }
         if (state.tool !== 'select') {
           const px0 = e.clientX - rect.left, py0 = e.clientY - rect.top;
@@ -2889,10 +2976,11 @@
       if (!canvas._project) { render(); return; }
       const hits = [];
       for (const o of SCENE.objects) {
+        if (o.vexObject?.visible === false) continue;
         const b = o.box;
         let a = Infinity, c = -Infinity, d = Infinity, f = -Infinity;
         for (let i = 0; i < 8; i++) {
-          const q = canvas._project([i & 1 ? b.mx[0] : b.mn[0], i & 2 ? b.mx[1] : b.mn[1], i & 4 ? b.mx[2] : b.mn[2]]);
+          const q = canvas._project(worldPoint(o,[i & 1 ? b.mx[0] : b.mn[0], i & 2 ? b.mx[1] : b.mn[1], i & 4 ? b.mx[2] : b.mn[2]]));
           a = Math.min(a, q[0]); c = Math.max(c, q[0]); d = Math.min(d, q[1]); f = Math.max(f, q[1]);
         }
         if (c < minX || a > maxX || f < minY || d > maxY) continue;
@@ -2964,11 +3052,36 @@
     }
 
     /* 更换调色板后重绘（颜色索引已重新对齐） */
-    window.addEventListener('vf-palette', () => {
-      const grid = document.getElementById('palette');
-      if (grid && typeof paintPaletteGrid === 'function') paintPaletteGrid(grid);
-      render();
+    const capturePalette = () => ({
+      colors: PALETTE.slice(), name: PALETTE_NAME,
+      objects: SCENE.objects.map(o => ({id:o.id, colors:o.voxels.map(v => ({
+        part:v.part, x:v.x, y:v.y, z:v.z, c:v.c, ci:v.ci
+      }))}))
     });
+    const restorePalette = snapshot => {
+      PALETTE = snapshot.colors.slice(); PALETTE_NAME = snapshot.name;
+      for (const saved of snapshot.objects) {
+        const object = objById(saved.id);
+        if (!object) continue;
+        const index = objIndex(object);
+        for (const color of saved.colors) {
+          const voxel = index.get(sectionVoxelKey(color.part,color.x,color.y,color.z));
+          if (voxel) { voxel.c = color.c; voxel.ci = color.ci; }
+        }
+      }
+      refreshPaletteUI();
+    };
+    importPaletteWithHistory = (bytes, name) => {
+      const before = capturePalette();
+      if (!applyPalette(bytes, name)) return false;
+      const after = capturePalette();
+      if (!sameData(before, after)) pushHistory({
+        label:'导入色板 · '+name,
+        undo:() => restorePalette(before), redo:() => restorePalette(after)
+      });
+      return true;
+    };
+    window.addEventListener('vf-palette', refreshScene);
 
     /* 打开 / 保存 / 导出 .vex */
     const openBtn = document.getElementById('openBtn');
@@ -2976,11 +3089,16 @@
     const exportBtn = document.getElementById('exportBtn');
     const vexFile = document.getElementById('vexFile');
     let fileHandle = null;
-    let currentName = 'demo-world.vex';
+    let currentName = workspaceName;
+    let documentGeneration = 0;
+    let saving = false;
 
     const VEX_TYPES = [{ description: 'VEX 工程', accept: { 'application/json': ['.vex', '.json'] } }];
 
     const setDocState = (txt, ok) => {
+      workspaceDirty = !ok;
+      workspaceName = currentName;
+      persistWorkspace();
       const st = document.getElementById('docState');
       if (!st) return;
       st.textContent = txt;
@@ -2988,12 +3106,24 @@
       st.classList.toggle('warn', !ok);
     };
 
-    const loadVexText = async (text, name) => {
+    const loadVexText = async (text, name, handle = null) => {
       const doc = JSON.parse(text);
+      // Validate into detached data before replacing any part of the live document.
       const objects = importVex(doc);
-      SCENE = buildScene(objects);
-      
-      if (doc.palette && doc.palette.source) PALETTE_NAME = doc.palette.source;
+      const nextScene = buildScene(objects);
+      const { objects: ignoredObjects, ...documentData } = doc;
+      const nextDocument = cloneData(documentData);
+      if (nextDocument.palette) delete nextDocument.palette.colors;
+      if (workspaceDirty && !window.confirm('当前工程有未保存的修改。打开另一工程将丢弃这些修改，是否继续？\n取消后可先保存当前工程。')) return false;
+      documentGeneration++;
+      SCENE = nextScene;
+      workspaceDocument = nextDocument;
+      workspaceTools = readToolState(doc.editor);
+      if (doc.palette?.colors) {
+        PALETTE = doc.palette.colors.slice();
+        PALETTE_NAME = doc.palette.source || 'vex';
+      }
+      fileHandle = handle;
       const pgrid = document.getElementById('palette');
       if (pgrid && typeof paintPaletteGrid === 'function') paintPaletteGrid(pgrid);
       state.pivot = SCENE.center.slice();
@@ -3016,52 +3146,64 @@
       if (tr) tr.textContent = '世界 · ' + name;
       if (tm) tm.textContent = objects.length + ' 物体';
       if (sf) sf.textContent = name;
-      render();
+      refreshAll();
       setDocState('已打开', true);
       toast('已打开 ' + name + ' · ' + objects.length + ' 物体 / ' + SCENE.all.length + ' 体素');
+      return true;
     };
 
     const saveVex = async () => {
-      const doc = exportVex();
-      const json = JSON.stringify(doc, null, 2);
-      const name = currentName || 'project.vex';
+      if (saving) { toast('正在保存，请完成后再次保存后续修改'); return; }
+      let json, snapshot;
       try {
-        if (fileHandle && typeof fileHandle.createWritable === 'function') {
-          const w = await fileHandle.createWritable();
-          await w.write(json);
-          await w.close();
-          setDocState('已保存', true);
-          toast('已保存到 ' + fileHandle.name + '（' + (doc.integrity ? doc.integrity.voxelCount : 0) + ' 体素）');
-          return;
+        json = JSON.stringify(exportVex(), null, 2);
+        snapshot = JSON.parse(json); // Detach bounds and metadata from the live scene.
+      } catch (error) { toast('保存失败：' + error.message); return; }
+      saving = true;
+      if (saveBtn) saveBtn.disabled = true;
+      const generation = documentGeneration;
+      const name = currentName || 'project.vex';
+      const initialHandle = fileHandle;
+      const complete = (handle, downloaded) => {
+        // An older save must never rename, mark clean, or replace the handle of a newly opened project.
+        if (generation !== documentGeneration) { toast('已保存先前工程 ' + name); return; }
+        if (handle) { fileHandle = handle; currentName = handle.name || name; }
+        workspaceName = currentName;
+        let unchanged = false;
+        try { unchanged = sameData(exportVex(), snapshot); } catch (_) { /* New edits may not yet be exportable. */ }
+        syncDocumentUI();
+        setDocState(unchanged ? (downloaded ? '已下载' : '已保存') : '未保存', unchanged);
+        toast(unchanged
+          ? (downloaded ? '已下载 ' : '已保存到 ') + currentName
+          : '已保存本次快照；后续修改仍未保存，请再次保存');
+      };
+      try {
+        try {
+          let target = initialHandle;
+          if (!target && window.showSaveFilePicker) target = await window.showSaveFilePicker({ suggestedName:name, types:VEX_TYPES });
+          if (target && typeof target.createWritable === 'function') {
+            const writable = await target.createWritable();
+            try { await writable.write(json); await writable.close(); }
+            catch (error) { try { await writable.abort?.(); } catch (_) {} throw error; }
+            complete(target, false);
+            return;
+          }
+        } catch (error) {
+          if (error?.name === 'AbortError') return;
+          console.warn('[vf] save failed', error);
         }
-        if (window.showSaveFilePicker) {
-          fileHandle = await window.showSaveFilePicker({ suggestedName: name, types: VEX_TYPES });
-          const w = await fileHandle.createWritable();
-          await w.write(json);
-          await w.close();
-          currentName = fileHandle.name;
-          const dn = document.getElementById('docName');
-          if (dn) dn.textContent = currentName;
-          const sf = document.getElementById('statusFile');
-          if (sf) sf.textContent = currentName;
-          const tr = document.getElementById('treeRoot');
-          if (tr) tr.textContent = '世界 · ' + currentName;
-          setDocState('已保存', true);
-          toast('已保存到 ' + currentName);
-          return;
-        }
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
-        console.warn('[vf] save failed', err);
+        downloadText(name, json);
+        complete(null, true);
+      } finally {
+        saving = false;
+        if (saveBtn) saveBtn.disabled = false;
       }
-      downloadText(name, json);
-      setDocState('已下载', true);
-      toast('当前浏览器不支持写回文件，已下载 ' + name);
     };
 
     if (saveBtn) saveBtn.addEventListener('click', saveVex);
     if (exportBtn) exportBtn.addEventListener('click', () => {
-      const doc = exportVex();
+      let doc;
+      try { doc = exportVex(); } catch (error) { toast('导出失败：' + error.message); return; }
       const name = (currentName || 'project').replace(/\.vex$/i, '') + '-export.vex';
       downloadText(name, JSON.stringify(doc, null, 2));
       toast('已导出副本 ' + name);
@@ -3075,13 +3217,13 @@
         if (window.showOpenFilePicker) {
           try {
             const [h] = await window.showOpenFilePicker({ types: VEX_TYPES, multiple: false });
-            fileHandle = h;
             const f = await h.getFile();
-            await loadVexText(await f.text(), f.name);
-            return;
+            await loadVexText(await f.text(), f.name, h);
           } catch (err) {
             if (err && err.name === 'AbortError') return;
+            toast('打开失败：' + err.message);
           }
+          return;
         }
         if (vexFile) vexFile.click();
       });
@@ -3091,7 +3233,6 @@
         const f = vexFile.files && vexFile.files[0];
         if (!f) return;
         try {
-          fileHandle = null;
           await loadVexText(await f.text(), f.name);
         } catch (err) {
           toast('打开失败：' + err.message);
@@ -3157,21 +3298,29 @@
         setEditMode(state.mode === 'object' ? 'edit' : 'object');
       }
     });
-    $$('[data-obj]').forEach((row) => row.addEventListener('click', (e) => {
-      const id = row.dataset.obj;
-      if (e.shiftKey) {
-        const ids = selIds();
-        if (id === state.selected) {
-          const next = ids.filter((x) => x !== id);
-          setSel(next, next[next.length - 1]);
-        } else {
-          setSel(ids.includes(id) ? ids : ids.concat(id), id);
+    function rebuildObjectTree() {
+      const extra = $('#treeExtra');
+      const rootRow = $('#treeRoot')?.closest('.tree-row');
+      if (!extra || !rootRow) return;
+      while (rootRow.nextElementSibling && rootRow.nextElementSibling !== extra) rootRow.nextElementSibling.remove();
+      extra.replaceChildren();
+      for (const object of SCENE.objects) {
+        const row = document.createElement('div'); row.className = 'tree-row'; row.dataset.obj = object.id; row.style.setProperty('--d',1);
+        const title = document.createElement('span'); title.className = 'tlabel'; title.textContent = object.name + ' · ' + object.id;
+        const count = document.createElement('span'); count.className = 'tmeta'; count.textContent = object.voxels.length + ' 体素';
+        row.append(title,count); extra.appendChild(row);
+        for (const part of object.parts) {
+          const child = document.createElement('div'); child.className = 'tree-row'; child.style.setProperty('--d',2); child.textContent = object.sectionData?.find(s => s.part === part)?.meta.name || part.toUpperCase(); extra.appendChild(child);
         }
-      } else {
-        setSel([id], id);
       }
-      render();
-    }));
+      syncSelUI();
+    }
+    $('#treeExtra')?.addEventListener('click', e => {
+      const row = e.target.closest('[data-obj]'); if (!row) return;
+      const id = row.dataset.obj, ids = selIds();
+      const next = e.shiftKey ? ids.includes(id) ? ids.filter(x => x !== id) : ids.concat(id) : [id];
+      setSel(next,next.includes(id) ? id : next[next.length-1]); syncBoxInputs(); render();
+    });
     document.body.classList.add('mode-object');
 
     // —— 物体管理：+ / − / 裁到内容大小 / 包围盒尺寸 ——
@@ -3250,9 +3399,8 @@
       };
       const restore = (snap) => {
         o.box = { mn: snap.box.mn.slice(), mx: snap.box.mx.slice() };
-        o.voxels = snap.voxels.map((v) => ({ ...v }));
+        o.voxels = snap.voxels.map(cloneVox);
         delete o._map;
-        recomputeNormals(o.voxels);
         refreshScene();
         syncBoxInputs();
         syncObjButtons();
@@ -3276,104 +3424,22 @@
 
     if (addBtn) addBtn.addEventListener('click', () => {
       if (state.mode === 'edit') return;
-      const n = SCENE.objects.length + 1;
-      const id = 'obj' + Date.now().toString(36);
-      const o = {
-        id, name: '新物体 ' + n, kind: 'model', parts: [id + '-a'],
-        voxels: [], box: { mn: [-20, -20, 0], mx: [20, 20, 40] }
-      };
-      SCENE.objects.push(o);
-      state.selected = id;
-      state.active = id;
-      state.fitBox = null;
-      refreshScene();
-      state.fitBox = SCENE.box;
-      render();
-      syncObjButtons();
-      syncBoxInputs();
-      const meta = document.getElementById('treeMeta');
-      if (meta) meta.textContent = SCENE.objects.length + ' 物体';
-      const extra = document.getElementById('treeExtra');
-      if (extra) {
-        const row = document.createElement('div');
-        row.className = 'tree-row';
-        row.dataset.obj = id;
-        row.style.setProperty('--d', 1);
-        row.innerHTML = '<span class="tw"></span><span class="tlabel"></span><span class="tmeta">0 节段</span>';
-        row.querySelector('.tlabel').textContent = o.name + ' · ' + id;
-        row.addEventListener('click', () => {
-          state.selected = id;
-          $$('[data-obj]').forEach((r) => r.classList.toggle('active', r.dataset.obj === id));
-          if (state.mode === 'edit') state.active = id;
-          render();
-        });
-        extra.appendChild(row);
-        const myIdx = SCENE.objects.indexOf(o);
-        pushHistory({
-          label: '添加物体 · ' + o.name,
-          undo: () => {
-            const i = SCENE.objects.findIndex((x) => x.id === id);
-            if (i >= 0) SCENE.objects.splice(i, 1);
-            if (row.parentElement) row.remove();
-            const nx = SCENE.objects[Math.max(0, i - 1)];
-            if (nx) { state.selected = nx.id; state.active = nx.id; }
-            refreshAll();
-          },
-          redo: () => {
-            if (!SCENE.objects.some((x) => x.id === id)) SCENE.objects.splice(Math.min(myIdx, SCENE.objects.length), 0, o);
-            if (!row.parentElement && extra) extra.appendChild(row);
-            state.selected = id; state.active = id;
-            refreshAll();
-          }
-        });
-      }
-      toast('已添加物体 · 40 × 40 × 40');
+      const id = 'obj' + Date.now().toString(36), previous = selIds();
+      const object = { id, name: '新物体 ' + (SCENE.objects.length + 1), kind: 'model', parts: [id + '-a'], voxels: [], box: { mn: [0,0,0], mx: [40,40,40] }, origin:[20,20,20], transform:normalizedTransform() };
+      setObjectMatrix(object,M.translation(workspaceTools.cursor.map((n,i)=>n-object.origin[i])));
+      const add = () => { SCENE.objects.push(object); setSel([id],id); refreshAll(); };
+      const remove = () => { SCENE.objects = SCENE.objects.filter(o => o.id !== id); setSel(previous,previous.at(-1)); refreshAll(); };
+      add(); pushHistory({label:'添加物体 · ' + object.name,undo:remove,redo:add});
     });
 
     function deleteActiveObject() {
       if (state.mode === 'edit') return;
-      const ids = selIds().length ? selIds() : [state.selected || state.active].filter(Boolean);
-      const gone = ids.map((id) => SCENE.objects.find((o) => o.id === id)).filter(Boolean);
-      if (!gone.length) return;
-      if (SCENE.objects.length - gone.length < 1) { toast('至少保留一个物体'); return; }
-      const entries = gone.map((o) => ({
-        o, idx: SCENE.objects.indexOf(o), row: document.querySelector('[data-obj="' + o.id + '"]')
-      }));
-      for (const e of entries) SCENE.objects.splice(SCENE.objects.indexOf(e.o), 1);
-      const next = SCENE.objects[0];
-      setSel([next.id], next.id);
-      state.fitBox = null;
-      refreshScene();
-      state.fitBox = SCENE.box;
-      render();
-      syncObjButtons();
-      syncBoxInputs();
-      const extra = document.getElementById('treeExtra');
-      for (const e of entries) if (e.row) e.row.remove();
-      pushHistory({
-        label: '删除物体 · ' + gone.map((o) => o.name).join('、'),
-        undo: () => {
-          entries.sort((a, b) => a.idx - b.idx);
-          for (const e of entries) {
-            if (!SCENE.objects.some((x) => x.id === e.o.id)) SCENE.objects.splice(Math.min(e.idx, SCENE.objects.length), 0, e.o);
-            if (e.row && !e.row.parentElement && extra) extra.parentElement.insertBefore(e.row, extra);
-          }
-          setSel([entries[0].o.id], entries[0].o.id);
-          refreshAll();
-        },
-        redo: () => {
-          for (const e of entries) {
-            const i = SCENE.objects.findIndex((x) => x.id === e.o.id);
-            if (i >= 0) SCENE.objects.splice(i, 1);
-            if (e.row && e.row.parentElement) e.row.remove();
-          }
-          if (SCENE.objects[0]) setSel([SCENE.objects[0].id], SCENE.objects[0].id);
-          refreshAll();
-        }
-      });
-      const meta = document.getElementById('treeMeta');
-      if (meta) meta.textContent = SCENE.objects.length + ' 物体';
-      toast('已删除物体 · ' + gone.map((o) => o.name).join('、'));
+      const ids = selIds(), entries = SCENE.objects.map((o,idx) => ({o,idx})).filter(e => ids.includes(e.o.id));
+      if (!entries.length) return;
+      if (entries.length === SCENE.objects.length) { toast('至少保留一个物体'); return; }
+      const remove = () => { SCENE.objects = SCENE.objects.filter(o => !ids.includes(o.id)); setSel([SCENE.objects[0].id],SCENE.objects[0].id); refreshAll(); };
+      const restore = () => { for (const e of entries) SCENE.objects.splice(e.idx,0,e.o); setSel(ids,ids.at(-1)); refreshAll(); };
+      remove(); pushHistory({label:'删除物体',undo:restore,redo:remove});
     }
     if (delBtn) delBtn.addEventListener('click', deleteActiveObject);
 
@@ -3386,66 +3452,19 @@
       deleteActiveObject();
     });
 
-    // 物体模式：Shift + D 复制选中物体（副本偏移到旁边，选择仍留在原物体）
+    // 物体模式：Shift + D 原地复制选中物体，选择仍留在原物体。
     function duplicateSelected() {
       if (state.mode !== 'object') return;
-      const ids = selIds().length ? selIds() : [state.selected || state.active].filter(Boolean);
-      const srcs = ids.map((id) => SCENE.objects.find((o) => o.id === id)).filter(Boolean);
-      if (!srcs.length) return;
-      const extra = document.getElementById('treeExtra');
-      const beforeSel = ids.slice();
-      const made = [];
-      for (const src of srcs) {
-        const id = 'obj' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-        const dx = 0;
-        const copy = {
-          id,
-          name: src.name + ' 副本',
-          kind: src.kind,
-          parts: (src.parts || [id + '-a']).slice(),
-          hva: src.hva ? src.hva.slice() : src.hva,
-          voxels: src.voxels.map((v) => ({ x: v.x + dx, y: v.y, z: v.z, ci: v.ci, c: v.c, n: v.n })),
-          box: { mn: [src.box.mn[0] + dx, src.box.mn[1], src.box.mn[2]], mx: [src.box.mx[0] + dx, src.box.mx[1], src.box.mx[2]] }
-        };
-        const idx = SCENE.objects.length;
-        SCENE.objects.push(copy);
-        let row = null;
-        if (extra) {
-          row = document.createElement('div');
-          row.className = 'tree-row';
-          row.dataset.obj = id;
-          row.style.setProperty('--d', 1);
-          row.innerHTML = '<span class="tw"></span><span class="tlabel"></span><span class="tmeta"></span>';
-          row.querySelector('.tlabel').textContent = copy.name + ' · ' + id;
-          row.querySelector('.tmeta').textContent = copy.voxels.length + ' 体素';
-          row.addEventListener('click', () => setSel([id], id));
-          extra.appendChild(row);
-        }
-        made.push({ copy, idx, row });
-      }
-      refreshAll();
-      pushHistory({
-        label: '复制物体 · ' + srcs.map((o) => o.name).join('、'),
-        undo: () => {
-          for (const m of made) {
-            const i = SCENE.objects.indexOf(m.copy);
-            if (i >= 0) SCENE.objects.splice(i, 1);
-            if (m.row && m.row.parentElement) m.row.remove();
-          }
-          setSel(beforeSel, state.active);
-          refreshAll();
-        },
-        redo: () => {
-          for (const m of made) {
-            if (SCENE.objects.includes(m.copy)) continue;
-            SCENE.objects.splice(Math.min(m.idx, SCENE.objects.length), 0, m.copy);
-            if (m.row && !m.row.parentElement && extra) extra.appendChild(m.row);
-          }
-          setSel(beforeSel, state.active);
-          refreshAll();
-        }
-      });
-      toast('已复制 ' + made.length + ' 个物体（与原物体重合，仍选中原物体）');
+      const ids = selIds(), sources = selObjs();
+      if (!sources.length) return;
+      const copies = sources.map(src => ({ ...src, _map: undefined,
+        id: 'obj' + Date.now().toString(36) + Math.random().toString(36).slice(2,8),
+        name: src.name + ' 副本', parts: src.parts.slice(),
+        voxels: src.voxels.map(cloneVox), box: cloneBox(src.box), hva: src.hva?.slice(), transform: cloneData(src.transform), origin: src.origin.slice(), vexObject: cloneData(src.vexObject || {}), sectionData: cloneData(src.sectionData || []) }));
+      const add = () => { SCENE.objects.push(...copies); setSel(ids,ids.at(-1)); refreshAll(); };
+      const remove = () => { SCENE.objects = SCENE.objects.filter(o => !copies.includes(o)); setSel(ids,ids.at(-1)); refreshAll(); };
+      add(); pushHistory({label:'复制物体',undo:remove,redo:add});
+      toast('已复制 ' + copies.length + ' 个物体（与原物体重合，仍选中原物体）');
     }
     document.addEventListener('keydown', (e) => {
       if (!e.shiftKey || e.ctrlKey || e.metaKey) return;
@@ -3483,6 +3502,117 @@
       toast('包围盒已贴合内容 · ' + (b.mx[0] - b.mn[0]) + ' × ' + (b.mx[1] - b.mn[1]) + ' × ' + (b.mx[2] - b.mn[2]));
     });
 
+    function syncPosePanel() {
+      const o=activeObj(), selected=selObjs().length>0;
+      const name=$('#poseObjectName');if(name)name.textContent=selected?o.name:'未选择物体';
+      const group=$('#objectPoseControls');if(group)group.disabled=state.mode!=='object'||!selected;
+      const hint=$('#poseModeHint');if(hint)hint.textContent=state.mode==='object'?'调整姿态，保留原始体素':'编辑体素 · 姿态操作请切回物体模式';
+      const xyz=['X','Y','Z'];
+      xyz.forEach((a,i)=>{const el=$('#cursor'+a);if(el&&document.activeElement!==el)el.value=String(Number(workspaceTools.cursor[i].toFixed(4)));});
+      for(const [id,key] of [['pivotMode','pivot'],['transformSpace','space'],['cursorSnap','cursorSnap']]){const el=$('#'+id);if(el&&document.activeElement!==el)el.value=workspaceTools[key];}
+      const text=$('#originReadout');if(text)text.textContent=selected?originWorld(o).map(n=>Number(n.toFixed(3))).join(' / '):'—';
+      if($('#cursorToOrigin'))$('#cursorToOrigin').disabled=!selected;
+      if($('#cursorToSelection'))$('#cursorToSelection').disabled=!selected;
+      if($('#focusObject'))$('#focusObject').disabled=!selected;
+    }
+    function drawReferenceMarkers() {
+      const ctx=canvas.getContext('2d'),project=canvas._project;if(!project)return;
+      ctx.save();ctx.font='10px ui-monospace, monospace';
+      for(const o of selObjs()){
+        const p=project(originWorld(o));if(!p)continue;
+        ctx.fillStyle='#f0a63c';ctx.strokeStyle='#10151b';ctx.lineWidth=2;
+        ctx.beginPath();ctx.arc(p[0],p[1],4,0,Math.PI*2);ctx.fill();ctx.stroke();
+        if(o.id===state.active){ctx.fillStyle='#ffc46b';ctx.fillText('原点',p[0]+8,p[1]-8);}
+      }
+      const p=project(workspaceTools.cursor);
+      if(p){
+        ctx.strokeStyle='#091017';ctx.lineWidth=4;ctx.beginPath();ctx.arc(p[0],p[1],7,0,Math.PI*2);ctx.moveTo(p[0]-12,p[1]);ctx.lineTo(p[0]+12,p[1]);ctx.moveTo(p[0],p[1]-12);ctx.lineTo(p[0],p[1]+12);ctx.stroke();
+        ctx.strokeStyle='#e9f0f5';ctx.lineWidth=1.5;ctx.stroke();ctx.strokeStyle='#ed776c';ctx.beginPath();ctx.arc(p[0],p[1],7,0,Math.PI);ctx.stroke();
+        ctx.fillStyle='#e9f0f5';ctx.fillText('3D 游标',p[0]+12,p[1]+17);
+      }
+      ctx.restore();
+    }
+    function updateToolState(label,change) {
+      const before=cloneData(workspaceTools),after={...before,...cloneData(change)};
+      if(sameData(before,after))return;
+      const apply=value=>{workspaceTools=cloneData(value);render();};
+      apply(after);pushHistory({label,undo:()=>apply(before),redo:()=>apply(after)});
+    }
+    function setCursor(point) {
+      if(!validVector(point)||point.some(n=>Math.abs(n)>1e6))throw new Error('游标坐标必须在 ±1,000,000 内');
+      updateToolState('移动 3D 游标',{cursor:point});
+    }
+    function placeCursor(event) {
+      const r=canvas.getBoundingClientRect(),px=event.clientX-r.left,py=event.clientY-r.top;
+      const hit=pickAny(px,py);
+      let point;
+      if(hit){
+        const object=objById(hit.obj),local=[hit.x+0.5,hit.y+0.5,hit.z+0.5];
+        if(workspaceTools.cursorSnap!=='voxel')FACES[hit.face].n.forEach((n,i)=>local[i]+=n*0.5);
+        point=worldPoint(object,local);
+        if(workspaceTools.cursorSnap==='grid')point=point.map(Math.round);
+      } else {
+        const cm=canvas._cam,fr=cameraFrame(state.yaw,state.pitch);if(!cm)return;
+        let org,dir;
+        if(state.cam==='persp'||state.cam==='free'){
+          const f=Math.min(canvas.clientWidth,canvas.clientHeight)*(state.focal||58)/24;
+          org=canvas._eye;dir=fr.view.map((n,i)=>-n+fr.right[i]*(px-cm.cx)/f+fr.up[i]*(py-cm.cy)/f);
+        }else{
+          const u=(px-cm.cx)/(K_CAM*cm.scale),v=(py-cm.cy)/(K_CAM*cm.scale);
+          org=cm.center.map((n,i)=>n+fr.right[i]*u+fr.up[i]*v+fr.view[i]*400);dir=fr.view.map(n=>-n);
+        }
+        if(!org||Math.abs(dir[2])<1e-8){toast('该视角无法拾取地面，请点击模型或输入坐标');return;}
+        const t=-org[2]/dir[2];if(t<0)return;point=org.map((n,i)=>Math.round(n+dir[i]*t));
+      }
+      try{setCursor(point);toast('游标 · '+point.map(n=>Number(n.toFixed(2))).join(' / '));}catch(error){toast(error.message);}
+    }
+    function poseCommand(label,action) {
+      if(state.mode!=='object'||!selObjs().length){toast('请在物体模式选中物体');return;}
+      const before=snapshotObjs(selObjs());
+      try{action(before);refreshXform();}catch(error){restoreSnapshot(before);toast(error.message);return;}
+      const after=snapshotObjs(selObjs());
+      if(before.every((snap,i)=>sameSnapshot(snap,after[i])))return;
+      pushHistory({label,undo:()=>restoreSnapshot(before),redo:()=>restoreSnapshot(after)});toast(label);
+    }
+    function readNumbers(ids) {
+      const values=ids.map(id=>{const input=$('#'+id);return input.value.trim()===''?NaN:Number(input.value);});
+      if(!values.every(Number.isFinite))throw new Error('请输入有效数值');
+      return values;
+    }
+    function bindSubmit(id,action) {
+      $('#'+id)?.addEventListener('submit',event=>{event.preventDefault();try{action();}catch(error){toast(error.message);}});
+    }
+    bindSubmit('cursorForm',()=>setCursor(readNumbers(['cursorX','cursorY','cursorZ'])));
+    $('#cursorToOrigin')?.addEventListener('click',()=>{if(activeObj())setCursor(originWorld(activeObj()));});
+    $('#cursorToSelection')?.addEventListener('click',()=>{if(selObjs().length)setCursor(unionBox(selObjs()).c);});
+    $('#cursorReset')?.addEventListener('click',()=>setCursor([0,0,0]));
+    for(const [id,key,label] of [['pivotMode','pivot','切换变换中心'],['transformSpace','space','切换坐标轴'],['cursorSnap','cursorSnap','切换游标吸附']])
+      $('#'+id)?.addEventListener('change',event=>updateToolState(label,{[key]:event.target.value}));
+    for(const [id,kind,label] of [['originToCursor','cursor','原点设为游标位置'],['originToCenter','center','原点设为模型中心'],['originToBottom','bottom','原点设为局部底心']])
+      $('#'+id)?.addEventListener('click',()=>poseCommand(label,()=>{
+        for(const o of selObjs()){
+          const b=o.voxels.length?aabbOf(o.voxels):o.box;
+          o.origin=kind==='cursor'?localPoint(o,workspaceTools.cursor):b.mn.map((n,i)=>kind==='bottom'&&i===2?n:(n+b.mx[i])/2);
+        }
+      }));
+    bindSubmit('moveForm',()=>{
+      const d=readNumbers(['moveX','moveY','moveZ']);if(d.some(n=>Math.abs(n)>1e6))throw new Error('移动距离超出范围');
+      poseCommand('精确移动物体',()=>{const world=[0,1,2].map(i=>d.reduce((n,v,a)=>n+axisDirection(a)[i]*v,0));shiftObjects(selObjs(),world);});
+    });
+    bindSubmit('rotateForm',()=>{
+      const [angle]=readNumbers(['rotationAngle']);if(Math.abs(angle)>36000)throw new Error('角度应在 ±36000° 内');
+      poseCommand('旋转物体 · '+angle+'°',before=>applyRotate(before,angle,Number($('#rotationAxis').value),gizmoPivot()));
+    });
+    bindSubmit('scaleForm',()=>{
+      const [factor]=readNumbers(['scaleFactor']);if(factor<0.01||factor>100)throw new Error('缩放倍率应在 0.01–100 之间');
+      poseCommand('缩放物体 · '+factor+'×',before=>scaleObjectsTo(before,factor,[0,1,2]));
+    });
+    $('#focusObject')?.addEventListener('click',()=>{
+      if(!selObjs().length)return;const b=unionBox(selObjs());state.pivot=b.c;state.fitBox=b;
+      state.dist=Math.max(24,Math.hypot(...b.mx.map((n,i)=>n-b.mn[i]))*2);state.zoom=150/state.dist;state.eye=null;render();
+    });
+
+    setEditMode(state.mode);
     syncObjButtons();
     syncBoxInputs();
 
@@ -3673,7 +3803,7 @@
     if (!canvas) return;
     const bins = 16;
     const counts = new Array(bins).fill(0);
-    TANK.voxels.forEach((v) => {
+    SCENE.all.forEach((v) => {
       const i = NORMAL_INDEX.get(v.n.join(',')) ?? 0;
       counts[Math.min(bins - 1, Math.floor(i / 245 * bins))] += 1;
     });
@@ -3893,8 +4023,9 @@
     initIcons();
     initOverlays();
     initTabs();
+    const restored = restoreWorkspace();
     initPalettes();
-    initPaletteSource();
+    initPaletteSource(restored);
     // 演示场景保留作者设定的颜色；调色板仅用于绘制时取色
     initModelViewport();
     initNormalsViewport();
@@ -3908,6 +4039,8 @@
     initDockTabs();
     initSliders();
     initSplitters();
+    syncDocumentUI();
+    initWorkspaceNavigation();
     document.documentElement.classList.add('ready');
   }
 
@@ -3944,27 +4077,35 @@
     return btoa(s);
   }
 
-  function encodeSection(part, id) {
-    const vox = SCENE.all.filter((v) => v.part === part);
+  function encodeSection(object, part, id) {
+    const meta = cloneData(object.sectionData?.find(s => s.part === part)?.meta || {});
+    const vox = object.voxels.filter((v) => v.part === part);
     const buf = new Uint8Array(4 + vox.length * 5);
     new DataView(buf.buffer).setUint32(0, vox.length, true);
     vox.forEach((v, k) => {
       const o = 4 + k * 5;
+      if (![v.x, v.y, v.z].every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('体素坐标超出 VEX v2 的 0–255 范围，请先移回范围再保存');
       buf[o] = v.x;
       buf[o + 1] = v.y;
       buf[o + 2] = v.z;
-      buf[o + 3] = nearestPaletteIndex(v.c);
-      buf[o + 4] = normalIndex(v.n);
+      buf[o + 3] = Number.isInteger(v.ci) && PALETTE[v.ci] === v.c ? v.ci : nearestPaletteIndex(v.c);
+      const originalNormal = v.normalCode === 255 ? [0,0,1] : AXIS_NORMALS[v.normalCode];
+      buf[o + 4] = originalNormal && sameData(originalNormal, v.n) ? v.normalCode : normalIndex(v.n);
     });
-    const b = TANK.bboxes[part] || (part === 'crate' ? [SCENE.objects[1].box.mn, SCENE.objects[1].box.mx] : [[0,0,0],[1,1,1]]);
+    const box = vox.length ? aabbOf(vox) : object.box;
+    const b = validBounds(meta.bounds)
+      ? [meta.bounds.min.map((n,i) => vox.length ? Math.min(n,box.mn[i]) : n), meta.bounds.max.map((n,i) => vox.length ? Math.max(n,box.mx[i]) : n)]
+      : [box.mn.slice(), box.mx.slice()];
+    const bounds = { min: b[0], max: b[1] };
     return {
-      id,
-      name: part.toUpperCase(),
-      kind: part,
-      size: [40, 40, 40],
-      bounds: { min: b[0], max: b[1] },
-      pivot: (TANK.pivots && TANK.pivots[part]) || (part === 'hull' ? [20, 20, 0] : [Math.round((b[0][0] + b[1][0]) / 2), Math.round((b[0][1] + b[1][1]) / 2), 0]),
-      matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0],
+      ...meta,
+      id: meta.id ?? id,
+      name: meta.name ?? part.toUpperCase(),
+      kind: meta.kind ?? part,
+      size: meta.size && sameData(meta.bounds, bounds) ? meta.size : b[1].map((n, axis) => Math.max(1, n - b[0][axis])),
+      bounds,
+      pivot: meta.pivot ?? ((TANK.pivots && TANK.pivots[part]) || (part === 'hull' ? [20, 20, 0] : [Math.round((b[0][0] + b[1][0]) / 2), Math.round((b[0][1] + b[1][1]) / 2), 0])),
+      matrix: meta.matrix ?? [1,0,0,0, 0,1,0,0, 0,0,1,0],
       encoding: 'u32-count+xyzrgba5',
       voxelCount: vox.length,
       voxels: b64(buf)
@@ -3972,18 +4113,25 @@
   }
 
   function exportVex() {
+    const source = cloneData(workspaceDocument);
+    for (const o of SCENE.objects) {
+      if (o.voxels.some((v) => !o.parts.includes(v.part))) throw new Error('物体「' + o.name + '」存在未归属节段的体素，已停止保存以避免遗漏');
+    }
     const objects = SCENE.objects.map((o) => ({
+      ...cloneData(o.vexObject || {}),
       id: o.id,
       name: o.name,
       kind: o.kind,
-      visible: true,
-      transform: { translate: [0,0,0], rotate: [0,0,0], scale: [1,1,1], matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0] },
+      visible: o.vexObject?.visible ?? true,
+      transform: cloneData(o.transform),
+      origin: o.origin.slice(),
       bounds: { min: o.box.mn, max: o.box.mx },
-      sections: o.parts.map((part, i) => encodeSection(part, i))
+      sections: o.parts.map((part, i) => encodeSection(o, part, i))
     }));
-    const dims = [Math.ceil(SCENE.box.mx[0]), Math.ceil(SCENE.box.mx[1]), Math.ceil(SCENE.box.mx[2])];
+    const dims = SCENE.box.mx.map((n,i) => Math.max(1, Math.ceil(n-SCENE.box.mn[i]), ...SCENE.objects.map(o=>Math.ceil(o.box.mx[i])), source.world?.dims?.[i] || 0));
     return {
-      format: { magic: 'VEX', version: 2, encoding: 'utf-8-json' },
+      ...source,
+      format: { ...source.format, magic: 'VEX', version: 2, encoding: 'utf-8-json' },
       kind: 'scene',
       meta: {
         name: 'demo-world',
@@ -3994,23 +4142,28 @@
         up: 'Z',
         handedness: 'right',
         modes: ['object', 'edit'],
-        note: 'VEX v2：一个世界包含多个物体；每个物体含若干节段。VXL/HVA 仅作为导出目标。'
+        note: 'VEX v2：一个世界包含多个物体；每个物体含若干节段。VXL/HVA 仅作为导出目标。',
+        ...source.meta
       },
       world: {
+        ...source.world,
         dims,
-        grid: { dims, sparse: true, empty: 0 },
+        bounds: {min:SCENE.box.mn.slice(),max:SCENE.box.mx.slice()},
+        grid: { sparse: true, empty: 0, ...source.world?.grid, dims },
         objects: objects.length
       },
       palette: {
         kind: 'indexed-256',
-        count: PALETTE.length,
         remap: REMAP,
+        ...source.palette,
+        count: PALETTE.length,
         source: PALETTE_NAME || 'palette.pal',
         colors: PALETTE.slice()
       },
-      normals: { profile: 'axis-6', count: 6, encoding: '0..5 axis, 255 auto' },
+      normals: { profile: 'axis-6', count: 6, encoding: '0..5 axis, 255 auto', ...source.normals },
       objects,
-      animation: { kind: 'none' },
+      animation: source.animation || { kind: 'none' },
+      editor: { ...source.editor, ...cloneData(workspaceTools) },
       integrity: {
         objectCount: objects.length,
         sectionCount: objects.reduce((n, o) => n + o.sections.length, 0),
@@ -4029,7 +4182,7 @@
   }
 
   function decodeSection(sec) {
-    if (!sec || typeof sec.voxels !== 'string') return [];
+    if (!sec || typeof sec.voxels !== 'string') throw new Error('节段缺少体素数据');
     const bin = atob(sec.voxels);
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -4037,34 +4190,65 @@
     const dv = new DataView(u8.buffer);
     const n = dv.getUint32(0, true);
     if (u8.length !== 4 + n * 5) throw new Error('体素块长度不符：' + u8.length + ' ≠ 4 + 5×' + n);
+    if (sec.voxelCount !== undefined && sec.voxelCount !== n) throw new Error('节段体素数量与数据不符');
     const out = [];
+    const seen = new Set();
     for (let k = 0; k < n; k++) {
       const o = 4 + k * 5;
-      out.push({ x: u8[o], y: u8[o + 1], z: u8[o + 2], ci: u8[o + 3], n: AXIS_NORMALS[u8[o + 4]] || [0, 0, 1] });
+      const normalCode = u8[o + 4];
+      if (normalCode > 5 && normalCode !== 255) throw new Error('不支持的法线索引');
+      const key = [u8[o],u8[o+1],u8[o+2]].join(',');
+      if (seen.has(key)) throw new Error('同一节段中存在重复体素坐标');
+      seen.add(key);
+      out.push({ x: u8[o], y: u8[o + 1], z: u8[o + 2], ci: u8[o + 3], n: (AXIS_NORMALS[normalCode] || [0, 0, 1]).slice(), normalCode });
     }
     return out;
   }
 
+  function validBounds(bounds) {
+    return bounds && [bounds.min, bounds.max].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) && bounds.min.every((n,i) => n <= bounds.max[i]);
+  }
+
+  // Pure parser: a rejected document must not change the current palette or scene.
   function importVex(doc) {
     if (!doc || !doc.format || doc.format.magic !== 'VEX') throw new Error('不是 VEX 文件（缺少 format.magic="VEX"）');
+    if (doc.format.version !== 2) throw new Error('目前仅支持 VEX v2 工程');
     if (!Array.isArray(doc.objects) || !doc.objects.length) throw new Error('VEX 中没有 objects');
-    if (doc.palette && Array.isArray(doc.palette.colors) && doc.palette.colors.length === 256) {
-      PALETTE = doc.palette.colors.slice();
-      PALETTE_NAME = doc.palette.source || 'vex';
-    }
+    const palette = doc.palette?.colors || PALETTE;
+    if (!Array.isArray(palette) || palette.length !== 256 || !palette.every(c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))) throw new Error('调色板必须包含 256 个有效 RGB 颜色');
+    if (doc.normals?.profile && doc.normals.profile !== 'axis-6') throw new Error('目前仅支持 axis-6 法线编码');
+    const ids = new Set();
     return doc.objects.map((o, oi) => {
+      if (!o || typeof o !== 'object') throw new Error('无效的物体数据');
+      const id = String(o.id || ('obj' + oi));
+      if (ids.has(id)) throw new Error('物体标识重复：' + id);
+      ids.add(id);
       const sections = Array.isArray(o.sections) ? o.sections : [];
       const parts = [];
       const voxels = [];
+      const sectionData = [];
       sections.forEach((sec, si) => {
-        const part = String(sec.kind || sec.id || ('section' + si));
-        if (!parts.includes(part)) parts.push(part);
+        if (!sec || typeof sec !== 'object') throw new Error('无效的节段数据');
+        const label = String(sec.kind || sec.id || ('section' + si));
+        let part = label;
+        while (parts.includes(part)) part += '#' + si;
+        parts.push(part);
+        const { voxels: ignoredVoxels, voxelCount: ignoredCount, ...meta } = sec;
+        sectionData.push({ part, meta: cloneData(meta) });
         decodeSection(sec).forEach((v) => {
-          voxels.push({ x: v.x, y: v.y, z: v.z, part, ci: v.ci, c: PALETTE[v.ci] || '#888888', n: v.n });
+          voxels.push({ ...v, part, c: palette[v.ci] });
         });
       });
-      if (!voxels.length) throw new Error('物体「' + (o.name || o.id || oi) + '」没有体素');
-      return { id: String(o.id || ('obj' + oi)), name: o.name || o.id || ('对象 ' + (oi + 1)), kind: o.kind || 'object', parts, voxels, box: aabbOf(voxels) };
+      if (!parts.length) throw new Error('物体没有节段');
+      const savedBox = o.bounds && { mn: o.bounds.min, mx: o.bounds.max };
+      if (o.bounds && !validBounds(o.bounds)) throw new Error('物体包围盒无效');
+      const validBox = validBounds(o.bounds);
+      const actual = voxels.length ? aabbOf(voxels) : { mn: [0,0,0], mx: [40,40,40] };
+      const box = validBox ? { mn: savedBox.mn.map((n,i) => voxels.length ? Math.min(n,actual.mn[i]) : n), mx: savedBox.mx.map((n,i) => voxels.length ? Math.max(n,actual.mx[i]) : n) } : actual;
+      const { sections: ignoredSections, bounds: ignoredBounds, ...vexObject } = o;
+      if (o.origin !== undefined && !validVector(o.origin)) throw new Error('物体原点必须包含三个有限数值');
+      const transform=normalizedTransform(o.transform);
+      return { id, name: String(o.name || o.id || ('对象 ' + (oi + 1))), kind: o.kind || 'object', parts, voxels, box, vexObject: cloneData(vexObject), sectionData, transform, origin: o.origin?.slice() || box.mn.map((n,i)=>(n+box.mx[i])/2) };
     });
   }
 

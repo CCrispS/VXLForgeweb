@@ -4,7 +4,7 @@
 
 - 扩展名：`.vex`
 - 容器：UTF-8 JSON（`format.magic = "VEX"`，`format.version = 2`）
-- 坐标：右手系、**Z 轴向上**、单位 = 体素；体素 `(x, y, z)` 占据 `[x, x+1)³`
+- 坐标：右手系、**Z 轴向上**、单位 = 体素；体素坐标在物体局部网格中，`(x, y, z)` 占据 `[x, x+1)³`，再经物体矩阵映射到世界空间
 - 空体素不存储；`colorIndex = 0` 保留为「空」语义
 - 两种编辑模式共享同一份数据：**物体模式**改变物体级变换，**编辑模式**只改当前物体内部体素
 
@@ -35,7 +35,7 @@
 | `format.encoding` | string | 固定 `"utf-8-json"` |
 | `kind` | string | 固定 `"scene"` |
 | `meta` | object | 见 §2，含 `modes` |
-| `world` | object | 世界尺寸与网格；`dims` 为整世界 AABB |
+| `world` | object | 世界尺寸与网格；`bounds` 为世界 AABB（允许负数）；`dims` 保留兼容网格尺寸，覆盖局部体素范围及世界跨度 |
 | `palette` | object | 全世界共享，见 §4 |
 | `normals` | object | 全世界共享，见 §5 |
 | `objects` | array | **多个物体**，见 §3 |
@@ -88,11 +88,21 @@
 | `kind` | `vehicle` / `prop` / `custom`，供装配与导出策略使用 |
 | `visible` | 物体模式可见性开关 |
 | `transform` | 物体级变换；`matrix` 为 3×4 行主序，`translate/rotate/scale` 为便于编辑的分解形式，两者不一致时以 `matrix` 为准 |
-| `bounds` | 该物体世界空间 AABB（应用 `transform` 前） |
+| `origin` | 可选三元素数组，物体原点在原始局部网格中的位置，允许小数；缺省按局部包围盒中心初始化 |
+| `bounds` | 该物体局部空间 AABB（应用 `transform` 前） |
 | `sections` | 节段数组，见 §6；至少 1 个 |
 
 - 物体之间**没有隐式父子关系**；需要层级时用 `parent`（v3 预留）显式声明。
 - 物体间允许重叠；渲染按 `objects` 数组顺序，后者覆盖前者。
+
+### 原点与游标实现约定
+
+- `worldPoint = matrix × localPoint`；矩阵的平移项为第 4、8、12 个数。
+- `worldOrigin = matrix × origin`。`origin` 是局部网格内的可变原点偏移；设置原点只改这个偏移，不移动体素或改写当前矩阵，所以世界几何不跳动。
+- 围绕世界点 `p` 旋转时，新的物体矩阵为 `T(p) × R × T(-p) × matrix`。体素块保持不变；编辑模式的重采样另行处理。
+- 同时保留旧文件中的节段 `pivot`、`matrix`。物体原点与节段动画枢轴是不同字段。
+- 顶层可选 `editor` 保存编辑辅助状态，例如 `{"cursor":[10,10,0],"pivot":"origin","space":"world","cursorSnap":"voxel"}`。`cursor` 是世界坐标；`pivot` 可为 `origin/cursor/selection`，`space` 为 `world/local`，`cursorSnap` 为 `voxel/face/grid`。缺省采用世界零点、各自原点、世界轴和体素中心吸附。
+- 本实现物体模式直接使用矩阵渲染和拾取；矩阵包含非均匀缩放等情况时，矩阵仍是权威值。没有姿态烘焙或新增游戏格式导出。
 
 ## 4. `palette` / 5. `normals`
 

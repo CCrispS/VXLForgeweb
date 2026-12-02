@@ -5,9 +5,10 @@
 <meta http-equiv="Cache-Control" content="no-store">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VXL Forge — 形体与上色编辑</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=20261203-origin">
 <script src="assets/unittem.pal.js" defer></script>
-<script src="app.js?v=20261202c" defer></script>
+<script src="transform-math.js?v=20261203-origin" defer></script>
+<script src="app.js?v=20261203-fix4" defer></script>
 </head>
 <body data-page="model">
 
@@ -153,7 +154,7 @@
         <div class="hr"></div>
         <div class="note">
           <b>Alt</b> 拾取体素颜色 · <b>滚轮</b> 调笔刷尺寸 · <b>Shift</b> 画直线<br>
-          <b>Ctrl+拖动</b> 框选 · <b>Del</b> 删除选区
+          <b>Ctrl+拖动</b> 移动单个体素 · <b>Shift</b> 临时切换增删
         </div>
       </div>
     </section>
@@ -165,9 +166,10 @@
 
       <div class="vp-toolbar" data-region="M-VP.TOOLBAR">
         <button class="icon-btn sm on" id="toolSelect" data-tool="select" title="光标：选择 / 绘制"><span class="ico" data-icon="cursor"></span></button>
+        <button class="icon-btn sm" id="toolCursor" data-tool="cursor" title="放置 3D 游标：点击模型或地面，Esc 退出"><span class="ico" data-icon="target"></span></button>
         <button class="icon-btn sm" id="toolMove" data-tool="move" title="光标：移动选中物体（拖动，按整格）"><span class="ico" data-icon="move"></span></button>
-        <button class="icon-btn sm" id="toolRotate" data-tool="rotate" title="光标：旋转选中物体（每 40px 转 90°）"><span class="ico" data-icon="rotate"></span></button>
-        <button class="icon-btn sm" id="toolScale" data-tool="scale" title="光标：缩放选中物体（上下拖，按整格改包围盒）"><span class="ico" data-icon="scale"></span></button>
+        <button class="icon-btn sm" id="toolRotate" data-tool="rotate" title="光标：旋转，Ctrl 按 15° 吸附；物体模式保留体素"><span class="ico" data-icon="rotate"></span></button>
+        <button class="icon-btn sm" id="toolScale" data-tool="scale" title="光标：缩放；物体模式只改姿态，编辑模式重采样体素"><span class="ico" data-icon="scale"></span></button>
         <span class="sep"></span>
         <button class="icon-btn sm" title="镜像"><span class="ico" data-icon="mirror"></span></button>
         <button class="icon-btn sm" id="syncEditBtn" title="同步编辑多物体：把同一笔同步到所有选中物体（默认关闭，只编辑光标所在物体）"><span class="ico" data-icon="link"></span></button>
@@ -220,59 +222,46 @@
     </section>
 
     <!-- -------------------------- M-EDIT ------------------------ -->
-    <section class="panel area-edit" data-region="M-EDIT">
-      <div class="panel-head">
-        <span class="panel-title">编辑</span>
-        <span class="spacer"></span>
-        <button class="icon-btn sm" title="命令面板"><span class="ico" data-icon="search"></span></button>
-      </div>
-      <div class="panel-body tight">
-
-        <div class="label">工具</div>
-        <div class="tool-grid c2">
-          <button class="tool" title="区域填充"><span class="ico" data-icon="grid"></span>填充</button>
-          <button class="tool" title="同色替换"><span class="ico" data-icon="paint"></span>填色</button>
-          <button class="tool" title="删除选中"><span class="ico" data-icon="trash"></span>删除</button>
-          <button class="tool" title="删除周围"><span class="ico" data-icon="minus"></span>负向</button>
-        </div>
-
-        <div class="label">变换</div>
-        <div class="tool-grid c2">
-          <button class="tool"><span class="ico" data-icon="rotate"></span>旋转90°</button>
-          <button class="tool"><span class="ico" data-icon="mirror"></span>翻转</button>
-          <button class="tool"><span class="ico" data-icon="move"></span>循环移动</button>
-          <button class="tool"><span class="ico" data-icon="scale"></span>缩放</button>
-          <button class="tool"><span class="ico" data-icon="split"></span>切变</button>
-          <button class="tool"><span class="ico" data-icon="sphere"></span>自由旋转</button>
-        </div>
-
-        <div class="label">重复 / 镜像</div>
-        <div class="row wrap" style="gap:4px">
-          <button class="chip">重复 X</button>
-          <button class="chip">重复 Y</button>
-          <button class="chip">镜像 X</button>
-          <button class="chip">对角</button>
-        </div>
-
-        <div class="label">选区</div>
-        <div class="row" style="gap:4px">
-          <button class="btn sm" style="flex:1">全选</button>
-          <button class="btn sm" style="flex:1">反选</button>
-          <button class="btn sm ghost" title="清除选区"><span class="ico" data-icon="close"></span></button>
-        </div>
-
+    <section class="panel area-edit pose-panel" data-region="M-EDIT">
+      <div class="panel-head"><span class="panel-title">定位与变换</span></div>
+      <div class="panel-body tight pose-body">
+        <div class="pose-selection" id="poseObjectName">未选择物体</div>
+        <p class="pose-hint" id="poseModeHint">调整姿态，保留原始体素</p>
+        <div class="label">3D 游标 <span class="pose-unit">世界坐标</span></div>
+        <form id="cursorForm">
+          <div class="xyz-inputs">
+            <label>X<input id="cursorX" type="number" step="any" value="0" required aria-label="游标 X 坐标"></label>
+            <label>Y<input id="cursorY" type="number" step="any" value="0" required aria-label="游标 Y 坐标"></label>
+            <label>Z<input id="cursorZ" type="number" step="any" value="0" required aria-label="游标 Z 坐标"></label>
+          </div>
+          <button class="btn sm pose-wide" type="submit">设置游标坐标</button>
+        </form>
+        <label class="pose-row">点击吸附<select id="cursorSnap"><option value="voxel">体素中心</option><option value="face">面中心</option><option value="grid">世界网格点</option></select></label>
+        <div class="pose-buttons"><button class="btn sm" id="cursorToOrigin">到物体原点</button><button class="btn sm" id="cursorToSelection">到选区中心</button></div>
+        <button class="btn sm ghost pose-wide" id="cursorReset">游标回世界零点</button>
         <div class="hr"></div>
-        <div class="label">光标位置</div>
-        <div class="row" style="gap:5px">
-          <span class="chip">X <b id="editX" style="color:var(--text)">18</b></span>
-          <span class="chip">Y <b id="editY" style="color:var(--text)">21</b></span>
-          <span class="chip">Z <b id="editZ" style="color:var(--text)">12</b></span>
-        </div>
-
-        <div class="label">节段尺寸</div>
-        <div class="row" style="gap:5px">
-          <span class="chip good">40</span><span class="chip good">40</span><span class="chip good">40</span>
-        </div>
+        <div class="label">物体原点 <span class="pose-unit">世界位置</span></div>
+        <output id="originReadout" class="pose-readout">—</output>
+        <fieldset id="objectPoseControls">
+          <button class="btn sm accent pose-wide" id="originToCursor" type="button">原点设为游标位置</button>
+          <div class="pose-buttons"><button class="btn sm" id="originToCenter" type="button">模型中心</button><button class="btn sm" id="originToBottom" type="button">局部底心</button></div>
+          <p class="pose-hint">只改原点，模型保持原位。</p>
+          <div class="hr"></div>
+          <label class="pose-row">变换中心<select id="pivotMode"><option value="origin">各自原点</option><option value="cursor">3D 游标</option><option value="selection">选区中心</option></select></label>
+          <label class="pose-row">坐标轴<select id="transformSpace"><option value="world">世界</option><option value="local">活动物体局部</option></select></label>
+          <form id="rotateForm" class="pose-form">
+            <div class="label">精确旋转</div>
+            <div class="pose-inline"><select id="rotationAxis" aria-label="旋转轴"><option value="0">X</option><option value="1">Y</option><option value="2" selected>Z</option></select><input id="rotationAngle" type="number" step="any" value="90" required aria-label="旋转角度"><span>°</span><button class="btn sm" type="submit">旋转</button></div>
+          </form>
+          <form id="moveForm" class="pose-form">
+            <div class="label">精确移动 <span class="pose-unit">所选坐标轴</span></div>
+            <div class="xyz-inputs"><label>X<input id="moveX" type="number" step="any" value="0" required aria-label="移动 X"></label><label>Y<input id="moveY" type="number" step="any" value="0" required aria-label="移动 Y"></label><label>Z<input id="moveZ" type="number" step="any" value="0" required aria-label="移动 Z"></label></div>
+            <button class="btn sm pose-wide" type="submit">移动物体</button>
+          </form>
+          <form id="scaleForm" class="pose-form"><div class="label">整体缩放</div><div class="pose-inline"><input id="scaleFactor" type="number" min="0.01" max="100" step="any" value="1" required aria-label="缩放倍率"><span>倍</span><button class="btn sm" type="submit">缩放</button></div></form>
+        </fieldset>
+        <button class="btn sm pose-wide" id="focusObject">聚焦选中物体</button>
+        <p class="pose-hint">Enter 确认数值 · Esc 取消拖动<br>橙点：原点 · 十字：3D 游标</p>
       </div>
     </section>
 
