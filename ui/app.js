@@ -2631,11 +2631,13 @@
       const cell = o.voxels.find((v) => v.part === hover.part && v.x === hover.x && v.y === hover.y && v.z === hover.z);
       if (!cell) return false;
       const rect = canvas.getBoundingClientRect();
+      // 高亮面是一个平面：只允许沿该平面内的两根轴移动（面法线方向不参与判定）
       voxDrag = {
         o, id: e.pointerId, x: e.clientX, y: e.clientY,
         cell: cloneVox(cell),
         base: o.voxels.map(cloneVox),
         px: e.clientX - rect.left, py: e.clientY - rect.top,
+        nAxis: (hover.face >> 1),
         axis: null, steps: 0, moved: false
       };
       canvas.style.cursor = 'move';
@@ -2685,6 +2687,7 @@
       if (!p0) return;
       let best = null;
       for (let a = 0; a < 3; a++) {
+        if (a === d.nAxis) continue; // 面内只有两根轴
         const u = [0, 0, 0];
         u[a] = 1;
         const p1 = proj(worldPoint(d.o,[piv[0] + u[0], piv[1] + u[1], piv[2] + u[2]]));
