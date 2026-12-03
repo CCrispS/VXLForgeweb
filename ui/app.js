@@ -2268,6 +2268,7 @@
     const strokeIgnore = new Set();
     const strokeGhosts = [];
     let strokeBoxes = [];
+    let strokeAddBase = null;
     // 删除后“假装体素还在”：把它朝向相机的所有面都记为 ghost，光标在这块的任何一侧都保持高亮
     const ghostFacesOf = (h) => {
       if (h.wall) return [];
@@ -2289,7 +2290,7 @@
       return out;
     };
 
-    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; }
+    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; }
 
     function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
@@ -2404,11 +2405,11 @@
       return out;
     }
 
-    function brushCells(h, adv = 0) {
+    function brushCells(h, adv = 0, baseOverride = null) {
       const n = faceNormal(h.face);
-      const base = (effMode() === 'add' && !h.wall)
+      const base = baseOverride || ((effMode() === 'add' && !h.wall)
         ? [h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)]
-        : [h.x, h.y, h.z];
+        : [h.x, h.y, h.z]);
       if (brush.axis !== 'free' && strokeStart) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
         for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
@@ -2544,13 +2545,16 @@
       if (!obj) return;
       const n = faceNormal(h.face);
       // 增加时若法线方向下一格已被占用（例如贴着别的节段），向外找第一个空格，保证点得动
+      const addNow = effMode() === 'add' && !h.wall;
       let adv = 0;
-      if (effMode() === 'add' && !h.wall) {
+      // 一次笔画内锚点固定：拖动时不再沿法线逐格推进，否则会垒成柱状。
+      if (addNow && !strokeAddBase) {
         const oIdx = objIndex(obj);
         const oPart = obj.parts.includes(h.part) ? h.part : obj.parts[0];
         while (adv < 7 && oIdx.has(sectionVoxelKey(oPart, h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
+        strokeAddBase = [h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)];
       }
-      const cells = brushCells(h, adv);
+      const cells = brushCells(h, adv, addNow ? strokeAddBase : null);
       const color = PALETTE[paletteSel] || '#b8b0a0';
       // 多选编辑：以命中物体为基准，把同一笔按各自包围盒最小角的偏移同步到其它选中物体
       const targets = state.mode !== 'edit'
