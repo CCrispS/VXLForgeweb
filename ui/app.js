@@ -1772,11 +1772,12 @@
     const toolModeKey = () => (state.mode === 'edit' ? 'edit' : 'object');
     const setToolCursor = () => { if (canvas) canvas.style.cursor = TOOL_CURSOR[state.tool] || 'crosshair'; };
     // 8 个按钮共用一个“当前激活”状态：5 个光标模式 + 3 个编辑模式（增加/移除/上色）
-    let paintModeLit = false;
+    // 编辑模式 + 选择光标 ⇒ 画布左键就是落笔，此时点亮当前笔刷模式；其余情况点亮光标。
+    const paintActive = () => state.mode === 'edit' && state.tool === 'select';
     let syncPaintButtons = () => {};
     function syncToolButtons() {
       document.querySelectorAll('[data-tool]').forEach((b) => {
-        const lit = b.dataset.tool === state.tool && !(b.dataset.tool === 'select' && paintModeLit);
+        const lit = b.dataset.tool === state.tool && !(b.dataset.tool === 'select' && paintActive());
         b.classList.toggle('on', lit);
       });
       setToolCursor();
@@ -1791,13 +1792,11 @@
       syncToolButtons();
     }
     function syncToolForMode() {
-      paintModeLit = false;
       state.tool = TOOL_BY_MODE[toolModeKey()];
       state.rotLabel = null;
       syncToolButtons();
     }
     document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
-      paintModeLit = false;
       setTool(b.dataset.tool);
       render();
       const label = { select: '选择 / 绘制', cursor: '放置 3D 游标', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
@@ -1971,7 +1970,7 @@
     function endXform(e) { finishXform(e?.type === 'pointercancel'); }
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && xform) { e.preventDefault(); finishXform(true); render(); }
-      else if (e.key === 'Escape' && state.tool === 'cursor') { paintModeLit = false; setTool('select'); render(); }
+      else if (e.key === 'Escape' && state.tool === 'cursor') { setTool('select'); render(); }
     });
 
     function onXformMove(e) {
@@ -2566,11 +2565,10 @@
     if (brushPanel) {
       const modes = [...brushPanel.querySelectorAll('.tool-col .tool')];
       const modeKeys = ['add', 'remove', 'paint'];
-      const syncPaint = () => modes.forEach((x, i) => x.classList.toggle('on', paintModeLit && modeKeys[i] === brush.mode));
+      const syncPaint = () => modes.forEach((x, i) => x.classList.toggle('on', paintActive() && modeKeys[i] === brush.mode));
       syncPaintButtons = syncPaint;
       modes.forEach((b, i) => b.addEventListener('click', () => {
         brush.mode = modeKeys[i];
-        paintModeLit = true;
         setTool('select'); // 与 5 个光标模式互斥：切到“选择/绘制”
         render();
         saveBrush();
