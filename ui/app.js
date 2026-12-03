@@ -2548,12 +2548,25 @@
       const addNow = effMode() === 'add' && !h.wall;
       let adv = 0;
       // 一次笔画内锚点固定：拖动时不再沿法线逐格推进，否则会垒成柱状。
-      // 笔刷大小为 1 时严格落在高亮面的相邻格（不做沿法线找空位的偏移）
-      if (addNow && brush.size > 1 && !strokeAddBase) {
+      // 增加的目标格：尺寸 1 严格取高亮面外侧一格；若该格被占/越界，则退而取相邻的空格，避免静默失败
+      if (addNow && !strokeAddBase) {
         const oIdx = objIndex(obj);
         const oPart = obj.parts.includes(h.part) ? h.part : obj.parts[0];
-        while (adv < 7 && oIdx.has(sectionVoxelKey(oPart, h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
-        strokeAddBase = [h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)];
+        const idxKey = (x, y, z) => sectionVoxelKey(oPart, x, y, z);
+        const free = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x <= 255 && y <= 255 && z <= 255 && !oIdx.has(idxKey(x, y, z));
+        if (brush.size > 1) {
+          while (adv < 7 && oIdx.has(idxKey(h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
+        }
+        let bx = h.x + n[0] * (adv + 1), by = h.y + n[1] * (adv + 1), bz = h.z + n[2] * (adv + 1);
+        if (!free(bx, by, bz)) {
+          // 严格格不可用（贴边越界或被邻接体素占住）：在 6 邻域里找最近的空格
+          const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+          let pick = null;
+          for (const d of dirs) { const c = [h.x + d[0], h.y + d[1], h.z + d[2]]; if (free(c[0], c[1], c[2])) { pick = c; break; } }
+          if (!pick) { toast('此处没有可放置的空位'); return; }
+          bx = pick[0]; by = pick[1]; bz = pick[2];
+        }
+        strokeAddBase = [bx, by, bz];
       }
       const cells = brushCells(h, adv, addNow ? strokeAddBase : null);
       const color = PALETTE[paletteSel] || '#b8b0a0';
