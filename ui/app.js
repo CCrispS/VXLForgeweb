@@ -2267,6 +2267,7 @@
     const effMode = () => strokeMode || brush.mode;
     const strokeIgnore = new Set();
     const strokeGhosts = [];
+    let strokeBoxes = [];
     // 删除后“假装体素还在”：把它朝向相机的所有面都记为 ghost，光标在这块的任何一侧都保持高亮
     const ghostFacesOf = (h) => {
       if (h.wall) return [];
@@ -2288,7 +2289,7 @@
       return out;
     };
 
-    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; }
+    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; }
 
     function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
@@ -2308,14 +2309,24 @@
         return;
       }
       const changes = [...stroke.values()];
+      const boxes = strokeBoxes.slice();
+      const setBox = (o, b) => { o.box.mn = b.mn.slice(); o.box.mx = b.mx.slice(); };
       changes.forEach((c) => {
         const v = objIndex(objById(c.objId)).get(sectionVoxelKey(c.part, c.x, c.y, c.z));
         c.after = v ? cloneVox(v) : null;
       });
       pushHistory({
         label: `笔刷 · ${changes.length} 体素`,
-        undo: () => { for (let i = changes.length - 1; i >= 0; i--) applyChange(changes[i], 'before'); },
-        redo: () => { for (const c of changes) applyChange(c, 'after'); }
+        undo: () => {
+          // 先删体素再缩盒：putVoxel 会按盒裁剪，盒先缩回会导致删不掉越界格。
+          for (let i = changes.length - 1; i >= 0; i--) applyChange(changes[i], 'before');
+          for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.before); }
+        },
+        redo: () => {
+          // 先扩盒再加体素，顺序与 undo 相反。
+          for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.after); }
+          for (const c of changes) applyChange(c, 'after');
+        }
       });
       stroke = null;
       refreshScene();
@@ -2393,10 +2404,10 @@
       return out;
     }
 
-    function brushCells(h) {
+    function brushCells(h, adv = 0) {
       const n = faceNormal(h.face);
       const base = (effMode() === 'add' && !h.wall)
-        ? [h.x + n[0], h.y + n[1], h.z + n[2]]
+        ? [h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)]
         : [h.x, h.y, h.z];
       if (brush.axis !== 'free' && strokeStart) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
@@ -2531,8 +2542,15 @@
       if (!h) return;
       const obj = objById(h.obj || SCENE.byPart[h.part] || state.active);
       if (!obj) return;
-      const cells = brushCells(h);
       const n = faceNormal(h.face);
+      // 增加时若法线方向下一格已被占用（例如贴着别的节段），向外找第一个空格，保证点得动
+      let adv = 0;
+      if (effMode() === 'add' && !h.wall) {
+        const oIdx = objIndex(obj);
+        const oPart = obj.parts.includes(h.part) ? h.part : obj.parts[0];
+        while (adv < 7 && oIdx.has(sectionVoxelKey(oPart, h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
+      }
+      const cells = brushCells(h, adv);
       const color = PALETTE[paletteSel] || '#b8b0a0';
       // 多选编辑：以命中物体为基准，把同一笔按各自包围盒最小角的偏移同步到其它选中物体
       const targets = state.mode !== 'edit'
@@ -2541,17 +2559,25 @@
       const ctr = (o) => o.box ? [(o.box.mn[0] + o.box.mx[0]) / 2, (o.box.mn[1] + o.box.mx[1]) / 2, (o.box.mn[2] + o.box.mx[2]) / 2] : [0, 0, 0];
       const base = ctr(obj);
       const mode = effMode();
+      // putVoxel 会按包围盒裁剪；增加一格越界时先把盒扩到包含它
+      const growTo = (o, x, y, z) => {
+        if (!o.box) return;
+        o.box.mn = [Math.min(o.box.mn[0], x), Math.min(o.box.mn[1], y), Math.min(o.box.mn[2], z)];
+        o.box.mx = [Math.max(o.box.mx[0], x + 1), Math.max(o.box.mx[1], y + 1), Math.max(o.box.mx[2], z + 1)];
+      };
       for (const t of targets) {
         const tc = ctr(t);
         const off = [Math.round(tc[0] - base[0]), Math.round(tc[1] - base[1]), Math.round(tc[2] - base[2])];
         const part = t.parts.includes(h.part) ? h.part : t.parts[0];
         const idx = objIndex(t);
+        const box0 = t.box ? { mn: t.box.mn.slice(), mx: t.box.mx.slice() } : null;
         const seen = new Set();
         cells.forEach(([x0, y0, z0]) => {
           const x = x0 + off[0], y = y0 + off[1], z = z0 + off[2];
-          // Clip after sync-edit offsets, against both the target's box and VEX's byte coordinates.
-          if (![x,y,z].every((v,a) => Number.isInteger(v) && v>=0 && v<=255 &&
-              (!t.box || (v>=Math.ceil(t.box.mn[a]-1e-6) && v<Math.ceil(t.box.mx[a]-1e-6))))) return;
+          // VEX 坐标恒为 0..255；增加允许越出包围盒（随后自动扩张），移除/上色仍限制在盒内。
+          if (![x,y,z].every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) return;
+          if (mode !== 'add' && t.box &&
+              ![x,y,z].every((v,a) => v >= Math.ceil(t.box.mn[a]-1e-6) && v < Math.ceil(t.box.mx[a]-1e-6))) return;
           const key = sectionVoxelKey(part, x, y, z);
           if (seen.has(key)) return; // 镜像 / 同步编辑可能命中同一格，只处理一次
           seen.add(key);
@@ -2560,6 +2586,7 @@
           if (mode === 'add' ? !!cur : !cur) return;
           recordChange(t, x, y, z, part);
           if (mode === 'add') {
+            growTo(t, x, y, z);
             putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: n.slice(), part });
             if (painting) strokeIgnore.add(x + ',' + y + ',' + z);
           } else if (mode === 'remove') {
@@ -2568,6 +2595,14 @@
             putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
           }
         });
+        if (mode === 'add') {
+          expandBoxToVoxels(t);
+          if (box0 && !strokeBoxes.some((b) => b.objId === t.id) &&
+              (t.box.mn[0] !== box0.mn[0] || t.box.mn[1] !== box0.mn[1] || t.box.mn[2] !== box0.mn[2] ||
+               t.box.mx[0] !== box0.mx[0] || t.box.mx[1] !== box0.mx[1] || t.box.mx[2] !== box0.mx[2])) {
+            strokeBoxes.push({ objId: t.id, before: box0, after: { mn: t.box.mn.slice(), mx: t.box.mx.slice() } });
+          }
+        }
       }
       refreshScene();
     }
