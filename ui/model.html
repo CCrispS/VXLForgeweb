@@ -5,10 +5,11 @@
 <meta http-equiv="Cache-Control" content="no-store">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VXL Forge — 形体与上色编辑</title>
-<link rel="stylesheet" href="styles.css?v=20261203-origin">
+<link rel="stylesheet" href="styles.css?v=20261203-selection">
 <script src="assets/unittem.pal.js" defer></script>
 <script src="transform-math.js?v=20261203-origin" defer></script>
-<script src="app.js?v=20261203-pr2-brush" defer></script>
+<script src="voxel-selection.js?v=20261203-selection" defer></script>
+<script src="app.js?v=20261203-selection" defer></script>
 </head>
 <body data-page="model">
 
@@ -152,6 +153,19 @@
           <button class="on">X</button><button>Y</button><button>Z</button>
         </div>
 
+        <div class="label inline"><span>选区模式</span><span class="val" id="voxelSelectionCount" aria-live="polite">0 个体素</span></div>
+        <div class="seg selection-modes" id="voxelSelectionModes" aria-label="体素选区模式">
+          <button data-selection-mode="rect" class="on" title="矩形：穿透选择屏幕矩形内的体素"><span class="ico" data-icon="selection"></span>矩形</button>
+          <button data-selection-mode="brush" title="笔刷：按当前形状、尺寸、对称和轴约束选择"><span class="ico" data-icon="paint"></span>笔刷</button>
+          <button data-selection-mode="box" title="三维盒：拖动两个角点，按局部 XYZ 范围选择"><span class="ico" data-icon="geo"></span>三维盒</button>
+        </div>
+        <div class="selection-actions">
+          <button class="btn sm" id="clearVoxelSelection" title="清空选区 Esc" aria-label="清空选区">清空</button>
+          <button class="btn sm" id="paintVoxelSelection" title="选区上色：使用当前色板颜色" aria-label="选区上色">上色</button>
+          <button class="btn sm" id="deleteVoxelSelection" title="删除选中体素 Delete" aria-label="删除选中体素">删除</button>
+        </div>
+        <div class="note selection-hint" id="voxelSelectionHint">矩形穿透选择 · Shift 追加 · Shift+Alt 减选</div>
+
         <div class="label">轴向约束</div>
         <div class="seg" id="axisSeg">
           <button class="on accent">自由</button>
@@ -160,8 +174,8 @@
 
         <div class="hr"></div>
         <div class="note">
-          <b>Alt</b> 拾取体素颜色 · <b>滚轮</b> 调笔刷尺寸 · <b>Shift</b> 画直线<br>
-          <b>Ctrl+拖动</b> 移动物体内全部体素 · <b>Shift</b> 临时切换增删 · <b>Shift+右键</b> 放置游标
+          <b>Alt</b> 拾取体素颜色 · <b>滚轮</b> 推拉视图<br>
+          <b>Ctrl+拖动</b> 移动选中体素（无选区时移动全部） · <b>Shift</b> 临时切换增删 · <b>Shift+右键</b> 放置游标
         </div>
       </div>
     </section>
@@ -177,6 +191,7 @@
         <button class="icon-btn sm" id="toolMove" data-tool="move" title="光标：移动选中物体（拖动，按整格）"><span class="ico" data-icon="move"></span></button>
         <button class="icon-btn sm" id="toolRotate" data-tool="rotate" title="光标：旋转，Ctrl 按 15° 吸附；物体模式保留体素"><span class="ico" data-icon="rotate"></span></button>
         <button class="icon-btn sm" id="toolScale" data-tool="scale" title="光标：缩放；物体模式只改姿态，编辑模式重采样体素"><span class="ico" data-icon="scale"></span></button>
+        <button class="icon-btn sm" id="toolVoxelSelect" data-tool="voxel-select" title="体素选区 N：矩形 / 笔刷 / 三维盒（编辑模式）" aria-label="体素选区"><span class="ico" data-icon="selection"></span></button>
         <span class="sep"></span>
         <button class="icon-btn sm" title="镜像"><span class="ico" data-icon="mirror"></span></button>
         <button class="icon-btn sm" id="syncEditBtn" title="同步编辑多物体：把同一笔同步到所有选中物体（默认关闭，只编辑光标所在物体）"><span class="ico" data-icon="link"></span></button>
@@ -209,7 +224,7 @@
       <div class="vp-hud" data-region="M-VP.HUD">
         <span class="hud-chip accent"><span class="dot"></span>HULL · 节段 1/3</span>
         <span class="hud-chip">体素 <b id="hudVox">8 214</b></span>
-        <span class="hud-chip">选区 <b>0</b></span>
+        <span class="hud-chip">选区 <b id="hudVoxelSelection">0</b></span>
         <span class="hud-chip" id="hudSnapChip">吸附 <b id="hudSnap">关</b></span>
         <span class="hud-chip">相机 <b id="hudView">透视 · -36° / 5°</b></span>
         <span class="hud-chip" id="hudModeChip">模式 <b id="hudMode">物体</b></span>
@@ -361,7 +376,7 @@
     <span class="sep"></span>
     <span class="st"><span class="k">节段</span><b>HULL</b><span class="k">1/3</span></span>
     <span class="st"><span class="k">光标</span><b id="stCursor">18, 21, 12</b></span>
-    <span class="st"><span class="k">选区</span><b>0</b></span>
+    <span class="st"><span class="k">选区</span><b id="statusVoxelSelection">0</b></span>
     <span class="st"><span class="k">体素</span><b id="statusVox">8 214</b></span>
     <span class="sep"></span>
     <span class="st"><span class="k">色</span><b>#054</b><span class="chip" style="border:0;background:transparent;padding:0"><i style="width:9px;height:9px;border-radius:2px;background:#a89a63;display:block"></i></span></span>

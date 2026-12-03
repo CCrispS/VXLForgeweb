@@ -39,6 +39,7 @@
     layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
     axis: '<path d="M5 19V5M5 19h14"/><path d="m5 5 2.5 2.5M5 5 2.5 7.5M19 19l-2.5-2.5M19 19l-2.5 2.5"/>',
     fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    selection: '<rect x="4" y="4" width="16" height="16" rx="1" stroke-dasharray="5 3"/>',
     rotate: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/>',
     mirror: '<path d="M12 3v18"/><path d="M8 6 3 12l5 6zM16 6l5 6-5 6z"/>',
     upload: '<path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v4.5h16V15"/>',
@@ -1224,6 +1225,7 @@
     }
     for (const item of drawList) {
       const { v, tr, matrix } = item;
+      const selected=opts.selection?.has(window.VFSelection.key(v.obj,v));
       for (let f = 0; f < 6; f++) {
         const face = FACES[f];
         const n = item.normals[f];
@@ -1257,6 +1259,10 @@
         ctx.closePath();
         ctx.fillStyle = fill;
         ctx.fill();
+        if (selected) {
+          ctx.fillStyle = 'rgba(65,190,245,.55)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(170,231,255,.9)'; ctx.lineWidth = 0.8; ctx.stroke();
+        }
         if (faceSink) faceSink.push({ x: v.x, y: v.y, z: v.z, face: f, part: v.part, obj: v.obj, depth: item.depth, poly: pts });
         if (edge) {
           ctx.strokeStyle = 'rgba(8,10,12,.16)';
@@ -1477,7 +1483,12 @@
       state.active = state.sel.includes(workspaceModelState.active) ? workspaceModelState.active : state.sel[0] || SCENE.objects[0].id;
       state.selected = state.active;
     }
-    captureModelState = () => ({ mode: state.mode, active: state.active, sel: state.sel.slice() });
+    const VS = window.VFSelection;
+    let voxelSelection = new Set((workspaceModelState?.voxels || []).filter(k=>typeof k==='string'));
+    let selectionMode = ['rect','brush','box'].includes(workspaceModelState?.selectionMode) ? workspaceModelState.selectionMode : 'rect';
+    let selectionGesture = null;
+    let voxelMarquee = null;
+    captureModelState = () => ({ mode: state.mode, active: state.active, sel: state.sel.slice(), voxels:[...voxelSelection], selectionMode });
     const tip = $('#vpTip');
     const stCursor = $('#stCursor');
 
@@ -1496,6 +1507,7 @@
       state.sel = valid;
       state.selected = valid.length ? (primary && valid.includes(primary) ? primary : valid[valid.length - 1]) : null;
       state.active = state.selected;
+      pruneVoxelSelection();
       syncSelUI();
     };
     let hover = null;
@@ -1573,8 +1585,11 @@
         dist: state.dist,
         focal: state.focal,
         edges: true,
+        selection: editing ? voxelSelection : null,
         faces: faceList
       });
+      drawSelectionBox();
+      syncVoxelSelectionUI();
       drawToolGizmo();
       drawReferenceMarkers();
       syncPosePanel();
@@ -1735,6 +1750,7 @@
 
     function refreshScene() {
       SCENE = buildScene(SCENE.objects);
+      pruneVoxelSelection();
       rebuildObjectTree();
       render();
       const txt = SCENE.all.length.toLocaleString('en-US').replace(/,/g, ' ');
@@ -1762,7 +1778,7 @@
     }
 
     // ---- 光标模式：选择 / 移动 / 旋转 / 缩放 ----
-    const TOOL_CURSOR = { select: 'crosshair', cursor: 'crosshair', move: 'move', rotate: 'grab', scale: 'nwse-resize' };
+    const TOOL_CURSOR = { select: 'crosshair', 'voxel-select':'crosshair', cursor: 'crosshair', move: 'move', rotate: 'grab', scale: 'nwse-resize' };
     const TOOL_KEYS = { object: 'vf.tool.object', edit: 'vf.tool.edit' };
     // 物体模式 / 编辑模式各存一套光标模式，互不干扰
     const TOOL_BY_MODE = {
@@ -1771,12 +1787,13 @@
     };
     const toolModeKey = () => (state.mode === 'edit' ? 'edit' : 'object');
     const setToolCursor = () => { if (canvas) canvas.style.cursor = TOOL_CURSOR[state.tool] || 'crosshair'; };
-    // 8 个按钮共用一个“当前激活”状态：5 个光标模式 + 3 个编辑模式（增加/移除/上色）
+    // 选择、游标、变换、体素选区与三个绘制模式共用互斥的激活状态。
     // 编辑模式 + 选择光标 ⇒ 画布左键就是落笔，此时点亮当前笔刷模式；其余情况点亮光标。
     const paintActive = () => state.mode === 'edit' && state.tool === 'select';
     let syncPaintButtons = () => {};
     function syncToolButtons() {
       document.querySelectorAll('[data-tool]').forEach((b) => {
+        if (b.dataset.tool === 'voxel-select') b.disabled = state.mode !== 'edit';
         const lit = b.dataset.tool === state.tool && !(b.dataset.tool === 'select' && paintActive());
         b.classList.toggle('on', lit);
       });
@@ -1784,6 +1801,7 @@
       syncPaintButtons();
     }
     function setTool(t) {
+      finishSelectionGesture(true);
       state.tool = t;
       state.rotLabel = null;
       const mk = toolModeKey();
@@ -1793,26 +1811,31 @@
     }
     function syncToolForMode() {
       state.tool = TOOL_BY_MODE[toolModeKey()];
+      if (state.mode !== 'edit' && state.tool === 'voxel-select') state.tool = 'select';
       state.rotLabel = null;
       syncToolButtons();
     }
     document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
       setTool(b.dataset.tool);
       render();
-      const label = { select: '选择 / 绘制', cursor: '放置 3D 游标', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
+      const label = { select: '选择 / 绘制', 'voxel-select':'体素选区', cursor: '放置 3D 游标', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
       toast((state.mode === 'edit' ? '编辑模式' : '物体模式') + '光标：' + label);
     }));
 
     const cloneBox = (b) => ({ mn: b.mn.slice(), mx: b.mx.slice() });
     const cloneVox = (v) => ({ ...v, n: Array.isArray(v.n) ? v.n.slice() : v.n });
     const sameSnapshot = (a, b) => a.id === b.id && sameData(a.box, b.box) && sameData(a.voxels, b.voxels) && sameData(a.transform,b.transform) && sameData(a.origin,b.origin);
-    const snapshotObjs = (objs) => objs.map((o) => ({ id: o.id, box: cloneBox(o.box), voxels: o.voxels.map(cloneVox), transform: cloneData(o.transform), origin: o.origin.slice() }));
+    const snapshotObjs = (objs) => objs.map((o) => ({ id: o.id, box: cloneBox(o.box), voxels: o.voxels.map(cloneVox), transform: cloneData(o.transform), origin: o.origin.slice(), selection:o.voxels.filter(v=>voxelSelection.has(VS.key(o.id,v))).map(v=>VS.key(o.id,v)) }));
     const refreshXform = () => { refreshScene(); syncBoxInputs(); syncTreeMeta(); };
 
     function restoreSnapshot(snaps) {
       for (const s of snaps) {
         const o = SCENE.objects.find((x) => x.id === s.id);
         if (!o) continue;
+        if (s.selection) {
+          o.voxels.forEach(v=>voxelSelection.delete(VS.key(o.id,v)));
+          s.selection.forEach(k=>voxelSelection.add(k));
+        }
         o.box = cloneBox(s.box);
         o.voxels = s.voxels.map(cloneVox);
         if (s.transform) o.transform=cloneData(s.transform);
@@ -1830,14 +1853,48 @@
     }
     function operationPivot(object, fallback) {
       if (workspaceTools.pivot==='cursor') return workspaceTools.cursor.slice();
+      if (editMode() && voxelSelection.size) return fallback || selectionCenter();
       if (workspaceTools.pivot==='origin') return originWorld(object);
       return fallback || unionBox(selObjs()).c;
     }
     function gizmoPivot() {
       const objects=selObjs();
       if (workspaceTools.pivot==='cursor') return workspaceTools.cursor.slice();
+      if (editMode() && voxelSelection.size) return selectionCenter();
       if (workspaceTools.pivot==='origin' && activeObj()) return originWorld(activeObj());
       return objects.length ? unionBox(objects).c : SCENE.center.slice();
+    }
+    function selectionCenter() {
+      const mn=[Infinity,Infinity,Infinity],mx=[-Infinity,-Infinity,-Infinity];
+      for(const {o,v} of selectedEntries()) {
+        const b=M.bounds(objectMatrix(o),{mn:[v.x,v.y,v.z],mx:[v.x+1,v.y+1,v.z+1]});
+        for(let a=0;a<3;a++){mn[a]=Math.min(mn[a],b.mn[a]);mx[a]=Math.max(mx[a],b.mx[a]);}
+      }
+      return mn.map((n,a)=>(n+mx[a])/2);
+    }
+    // Prepare every target before applying: a selected region must not overwrite
+    // stationary voxels or leave the byte-coordinate range during a transform.
+    function mapEditSnapshots(base, mapper, normals=false, expand=true) {
+      const limited=base.some(s=>s.selection?.length),plans=[];
+      for(const snap of base){
+        const o=SCENE.objects.find(o=>o.id===snap.id);if(!o)continue;
+        const mask=new Set(snap.selection||[]),fixed=new Map(),moved=new Map(),selected=[];
+        for(const v of snap.voxels)if(limited&&!mask.has(VS.key(snap.id,v)))fixed.set(sectionVoxelKey(v.part,v.x,v.y,v.z),cloneVox(v));
+        for(const v of snap.voxels){
+          if(limited&&!mask.has(VS.key(snap.id,v)))continue;
+          const next=mapper(cloneVox(v),snap),k=sectionVoxelKey(next.part,next.x,next.y,next.z);
+          if(limited && (fixed.has(k)||![next.x,next.y,next.z].every(n=>Number.isInteger(n)&&n>=0&&n<=255))){toast('选区变换受阻：目标已占用或超出 0–255');return false;}
+          moved.set(k,next);if(mask.has(VS.key(snap.id,v)))selected.push(VS.key(snap.id,next));
+        }
+        if(normals)recomputeNormals([...moved.values()]);
+        plans.push({o,snap,voxels:[...fixed.values(),...moved.values()],selected});
+      }
+      for(const {o,snap,voxels,selected} of plans){
+        o.voxels.forEach(v=>voxelSelection.delete(VS.key(o.id,v)));
+        selected.forEach(k=>voxelSelection.add(k));o.voxels=voxels;o.box=cloneBox(snap.box);
+        delete o._map;if(expand)expandBoxToVoxels(o);
+      }
+      return true;
     }
     function shiftObjects(objs, d) {
       for (const o of objs) {
@@ -1858,15 +1915,14 @@
       if (sameData(offsets, xform.moveOffsets)) return;
       xform.moveOffsets = offsets;
       xform.moved = true;
+      if(editing){
+        mapEditSnapshots(xform.snaps,(v,snap)=>{const d=offsets[xform.snaps.indexOf(snap)];return {...v,x:v.x+d[0],y:v.y+d[1],z:v.z+d[2]};});
+        refreshXform();return;
+      }
       xform.snaps.forEach((snap, i) => {
         const o = SCENE.objects.find(object => object.id === snap.id);
         if (!o) return;
-        if (editing) {
-          const d = offsets[i];
-          o.box = cloneBox(snap.box);
-          o.voxels = snap.voxels.map(v => ({ ...cloneVox(v), x:v.x+d[0], y:v.y+d[1], z:v.z+d[2] }));
-          expandBoxToVoxels(o); delete o._map;
-        } else setObjectMatrix(o, M.multiply(M.translation(delta), objectMatrix(snap)));
+        setObjectMatrix(o, M.multiply(M.translation(delta), objectMatrix(snap)));
       });
       refreshXform();
     }
@@ -1897,17 +1953,15 @@
     function applyRotate(base, angle, axis, pivot) {
       const reference=base.find(snap=>snap.id===state.active)||base[0];
       const direction=axisDirection(axis,reference);
+      if(editMode()){
+        const matrices=new Map(base.map(s=>[s.id,M.multiply(M.inverse(objectMatrix(s)),M.multiply(M.around(M.rotation(direction,angle),operationPivot(s,pivot)),objectMatrix(s)))]));
+        mapEditSnapshots(base,(v,s)=>{const [x,y,z]=M.point(matrices.get(s.id),[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));return {...v,x,y,z};},true);
+        refreshXform();return;
+      }
       for (const snap of base) {
         const o=SCENE.objects.find(x=>x.id===snap.id);if(!o)continue;
         const p=operationPivot(snap,pivot), rotation=M.around(M.rotation(direction,angle),p);
-        if (!editMode()) {setObjectMatrix(o,M.multiply(rotation,objectMatrix(snap)));continue;}
-        const local=M.multiply(M.inverse(objectMatrix(snap)),M.multiply(rotation,objectMatrix(snap)));
-        const map=new Map();
-        for(const v of snap.voxels) {
-          const [x,y,z]=M.point(local,[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));
-          map.set(sectionVoxelKey(v.part,x,y,z),{...cloneVox(v),x,y,z});
-        }
-        o.voxels=[...map.values()];delete o._map;recomputeNormals(o.voxels);expandBoxToVoxels(o);
+        setObjectMatrix(o,M.multiply(rotation,objectMatrix(snap)));
       }
       refreshXform();
     }
@@ -1923,16 +1977,8 @@
     }
     function scaleEdit(objs,base,factor,axes,pivot) {
       const reference=base.find(snap=>snap.id===state.active)||base[0];
-      for(const snap of base) {
-        const o=SCENE.objects.find(x=>x.id===snap.id);if(!o)continue;
-        const local=M.multiply(M.inverse(objectMatrix(snap)),scaledPose(snap,factor,axes,pivot,reference));
-        const map=new Map();
-        for(const v of snap.voxels) {
-          const [x,y,z]=M.point(local,[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));
-          map.set(sectionVoxelKey(v.part,x,y,z),{...cloneVox(v),x,y,z});
-        }
-        o.voxels=[...map.values()];delete o._map;recomputeNormals(o.voxels);expandBoxToVoxels(o);
-      }
+      const matrices=new Map(base.map(s=>[s.id,M.multiply(M.inverse(objectMatrix(s)),scaledPose(s,factor,axes,pivot,reference))]));
+      mapEditSnapshots(base,(v,s)=>{const [x,y,z]=M.point(matrices.get(s.id),[v.x+0.5,v.y+0.5,v.z+0.5]).map(n=>Math.round(n-0.5));return {...v,x,y,z};},true);
       refreshXform();
     }
     function scaleObjectsTo(base,factor,axes) {
@@ -2096,7 +2142,7 @@
 
     function drawToolGizmo() {
       gizmoHits = [];
-      if (state.tool === 'select' || state.tool === 'cursor') { canvas._gizmo=null; return; }
+      if (!['move','rotate','scale'].includes(state.tool)) { canvas._gizmo=null; return; }
       const objs = selObjs();
       if (!objs.length) return;
       const proj = canvas._project;
@@ -2264,6 +2310,7 @@
     let strokeStart = null;
     let strokeHit = null;
     let strokeMode = null;
+    let strokeSelectionBefore = new Set();
     const effMode = () => strokeMode || brush.mode;
     const strokeIgnore = new Set();
     const strokeGhosts = [];
@@ -2290,7 +2337,7 @@
       return out;
     };
 
-    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; }
+    function beginStroke() { strokeSelectionBefore=new Set(voxelSelection); stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; }
 
     function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
@@ -2310,6 +2357,7 @@
         return;
       }
       const changes = [...stroke.values()];
+      const selectionBefore=[...strokeSelectionBefore],selectionAfter=[...voxelSelection];
       const boxes = strokeBoxes.slice();
       const setBox = (o, b) => { o.box.mn = b.mn.slice(); o.box.mx = b.mx.slice(); };
       changes.forEach((c) => {
@@ -2322,11 +2370,13 @@
           // 先删体素再缩盒：putVoxel 会按盒裁剪，盒先缩回会导致删不掉越界格。
           for (let i = changes.length - 1; i >= 0; i--) applyChange(changes[i], 'before');
           for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.before); }
+          voxelSelection=new Set(selectionBefore);
         },
         redo: () => {
           // 先扩盒再加体素，顺序与 undo 相反。
           for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.after); }
           for (const c of changes) applyChange(c, 'after');
+          voxelSelection=new Set(selectionAfter);
         }
       });
       stroke = null;
@@ -2366,6 +2416,7 @@
     }
 
     function undo() {
+      if(painting||voxDrag||xform){toast('请先完成当前操作，或按 Esc 取消变换');return;}
       const cmd = undoStack.pop();
       if (!cmd) { toast('没有可撤销的操作'); return; }
       cmd.undo();
@@ -2377,6 +2428,7 @@
     }
 
     function redo() {
+      if(painting||voxDrag||xform){toast('请先完成当前操作，或按 Esc 取消变换');return;}
       const cmd = redoStack.pop();
       if (!cmd) { toast('没有可重做的操作'); return; }
       cmd.redo();
@@ -2407,26 +2459,26 @@
 
     // Axis constraints and line strokes start at the cell being edited, not
     // the supporting voxel. Otherwise a constrained add snaps back inside it.
-    function brushAnchor(h) {
+    function brushAnchor(h, mode = effMode()) {
       const n = faceNormal(h.face);
-      return (effMode() === 'add' && !h.wall)
+      return (mode === 'add' && !h.wall)
         ? [h.x + n[0], h.y + n[1], h.z + n[2]]
         : [h.x, h.y, h.z];
     }
 
-    function brushCells(h) {
+    function brushCells(h, mode = effMode(), start = strokeStart) {
       const n = faceNormal(h.face);
-      const base = brushAnchor(h);
-      if (brush.axis !== 'free' && strokeStart) {
+      const base = brushAnchor(h, mode);
+      if (brush.axis !== 'free' && start) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
-        for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
+        for (let i = 0; i < 3; i++) if (i !== ai) base[i] = start[i];
       }
       const s = Math.max(1, Math.min(12, Math.round(brush.size)));
       // Exactly s cells per axis. Even sizes share the box brush's negative-side bias.
       const lo = -Math.floor(s/2), hi = Math.floor((s-1)/2);
       const cells = [];
       if (brush.shape === 'line') {
-        const a = strokeStart || base;
+        const a = start || base;
         const steps = Math.max(Math.abs(base[0] - a[0]), Math.abs(base[1] - a[1]), Math.abs(base[2] - a[2]), 1);
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
@@ -2575,6 +2627,7 @@
           if (seen.has(key)) return; // 镜像 / 同步编辑可能命中同一格，只处理一次
           seen.add(key);
           const cur = idx.get(key) || null;
+          if(mode!=='add' && strokeSelectionBefore.size && !strokeSelectionBefore.has(VS.key(t.id,{part,x,y,z})))return;
           // 相对上游只保留这一处修正：增加只补空格，不覆盖已有体素的颜色
           if (mode === 'add' ? !!cur : !cur) return;
           recordChange(t, x, y, z, part);
@@ -2676,11 +2729,134 @@
       axisBtns.forEach((b, i) => b.classList.toggle('on', axisKeys[i] === brush.axis));
     }
 
+    // A selection is editor state, separate from voxel colors and the VEX data.
+    function selectionObjects() { return selObjs().filter(o=>o.vexObject?.visible !== false); }
+    function pruneVoxelSelection() {
+      const valid = new Set();
+      for (const o of selectionObjects()) for (const v of o.voxels) {
+        const k=VS.key(o.id,v); if(voxelSelection.has(k)) valid.add(k);
+      }
+      voxelSelection=valid;
+    }
+    function selectedEntries() {
+      return selectionObjects().flatMap(o=>o.voxels.filter(v=>voxelSelection.has(VS.key(o.id,v))).map(v=>({o,v})));
+    }
+    function syncVoxelSelectionUI() {
+      const count=voxelSelection.size;
+      $('#voxelSelectionCount').textContent=count+' 个体素';
+      for(const id of ['clearVoxelSelection','paintVoxelSelection','deleteVoxelSelection']) $('#'+id).disabled=state.mode!=='edit'||!count;
+      for(const id of ['hudVoxelSelection','statusVoxelSelection'])$('#'+id).textContent=state.mode==='edit'?count:0;
+      $$('[data-selection-mode]').forEach(b=>{b.disabled=state.mode!=='edit';b.classList.toggle('on',b.dataset.selectionMode===selectionMode);b.setAttribute('aria-pressed',String(b.dataset.selectionMode===selectionMode));});
+      const hints={rect:'矩形穿透选择，按体素中心判定',brush:'使用当前形状、尺寸、对称与轴约束',box:'拖动连接两个体素或盒内壁，按局部 XYZ 范围选取'};
+      $('#voxelSelectionHint').textContent=hints[selectionMode]+' · Shift 追加 · Shift+Alt 减选 · Esc 清空';
+    }
+    canvas._getVoxelSelection=()=>selectedEntries().map(({o,v})=>({obj:o.id,part:v.part,x:v.x,y:v.y,z:v.z}));
+    function projectSelectionPoint(o,v) {
+      const world=worldPoint(o,[v.x+0.5,v.y+0.5,v.z+0.5]);
+      if(canvas._eye){
+        const view=cameraFrame(state.yaw,state.pitch).view;
+        if(world.reduce((sum,n,a)=>sum+(n-canvas._eye[a])*view[a],0)>=-1) return null;
+      }
+      return canvas._project(world);
+    }
+    function drawSelectionBox() {
+      const g=selectionGesture;
+      if(!g||g.mode!=='box'||!g.a||!g.b)return;
+      const o=SCENE.objects.find(o=>o.id===g.obj);if(!o)return;
+      const mn=g.a.map((n,a)=>Math.min(n,g.b[a])),mx=g.a.map((n,a)=>Math.max(n,g.b[a])+1);
+      const points=Array.from({length:8},(_,i)=>canvas._project(worldPoint(o,[i&1?mx[0]:mn[0],i&2?mx[1]:mn[1],i&4?mx[2]:mn[2]])));
+      const ctx=canvas.getContext('2d');ctx.save();ctx.strokeStyle='#70d4ff';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.beginPath();
+      for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit)){ctx.moveTo(...points[i]);ctx.lineTo(...points[i|bit]);}
+      ctx.stroke();ctx.restore();
+    }
+    function updateSelectionGesture(e) {
+      const g=selectionGesture;if(!g||e.pointerId!==g.id)return;
+      const r=canvas.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];g.end=p;
+      let hits=[];
+      if(g.mode==='rect') {
+        const rect=[...g.start,...p];
+        for(const o of selectionObjects())for(const v of o.voxels)if(VS.rectContains(projectSelectionPoint(o,v),rect))hits.push(VS.key(o.id,v));
+        if(voxelMarquee){
+          Object.assign(voxelMarquee.style,{display:'block',left:Math.min(g.start[0],p[0])+'px',top:Math.min(g.start[1],p[1])+'px',width:Math.abs(p[0]-g.start[0])+'px',height:Math.abs(p[1]-g.start[1])+'px'});
+        }
+        // A click picks the visible cell; dragging selects through depth.
+        if(Math.hypot(p[0]-g.start[0],p[1]-g.start[1])<3){const h=pickAny(...p);hits=h&&!h.wall?[VS.key(h.obj,h)]:[];}
+      } else {
+        const h=pickAny(...p);
+        if(h && (!g.obj || h.obj===g.obj)) {
+          if(!g.obj){g.obj=h.obj;g.a=[h.x,h.y,h.z];}
+          g.b=[h.x,h.y,h.z];
+          const o=SCENE.objects.find(o=>o.id===g.obj);
+          if(o && g.mode==='box')hits=o.voxels.filter(v=>VS.boxContains(v,g.a,g.b)).map(v=>VS.key(o.id,v));
+          if(o && g.mode==='brush' && !h.wall){
+            const coords=new Set(brushCells(h,'select',g.a).map(c=>voxKey(...c)));
+            for(const v of o.voxels)if(v.part===h.part&&coords.has(voxKey(v.x,v.y,v.z)))g.hits.add(VS.key(o.id,v));
+          }
+        } else if(g.mode==='box'&&g.obj&&g.b){
+          const o=SCENE.objects.find(o=>o.id===g.obj);if(o)hits=o.voxels.filter(v=>VS.boxContains(v,g.a,g.b)).map(v=>VS.key(o.id,v));
+        }
+        if(g.mode==='brush')hits=g.hits;
+      }
+      voxelSelection=VS.combine(g.before,hits,g.operation);render();e.preventDefault();
+    }
+    function finishSelectionGesture(cancel=false) {
+      const g=selectionGesture;if(!g)return;
+      selectionGesture=null;if(cancel)voxelSelection=new Set(g.before);
+      if(voxelMarquee)voxelMarquee.style.display='none';
+      try{if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch(_){}
+      schedule();
+    }
+    canvas.addEventListener('pointerdown',e=>{
+      if(e.button!==0||state.mode!=='edit'||state.tool!=='voxel-select')return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.ctrlKey||e.metaKey){beginVoxelDrag(e);return;}
+      const r=canvas.getBoundingClientRect();
+      selectionGesture={id:e.pointerId,mode:selectionMode,operation:e.shiftKey?(e.altKey?'subtract':'add'):'replace',before:new Set(voxelSelection),hits:new Set(),start:[e.clientX-r.left,e.clientY-r.top]};
+      if(!voxelMarquee){voxelMarquee=document.createElement('div');voxelMarquee.className='marquee voxel-marquee';canvas.closest('.vp').appendChild(voxelMarquee);}
+      canvas.setPointerCapture(e.pointerId);updateSelectionGesture(e);
+    },true);
+    canvas.addEventListener('pointermove',e=>{
+      if(!selectionGesture)return;
+      if(!(e.buttons&1)){finishSelectionGesture(true);return;}
+      updateSelectionGesture(e);e.stopImmediatePropagation();
+    },true);
+    canvas.addEventListener('pointerup',e=>{if(!selectionGesture||e.pointerId!==selectionGesture.id)return;updateSelectionGesture(e);finishSelectionGesture();e.stopImmediatePropagation();},true);
+    canvas.addEventListener('pointercancel',()=>finishSelectionGesture(true));
+    canvas.addEventListener('lostpointercapture',()=>finishSelectionGesture(true));
+    window.addEventListener('blur',()=>finishSelectionGesture(true));
+    $$('[data-selection-mode]').forEach(b=>b.addEventListener('click',()=>{setTool('voxel-select');selectionMode=b.dataset.selectionMode;render();}));
+    $('#clearVoxelSelection').addEventListener('click',()=>{finishSelectionGesture(true);voxelSelection.clear();render();});
+    function editSelectedVoxels(mode) {
+      if(state.mode!=='edit'||!voxelSelection.size)return;
+      if(painting||voxDrag||xform){toast('请先完成当前操作，或按 Esc 取消变换');return;}
+      finishSelectionGesture(true);
+      const entries=selectedEntries(),objects=[...new Set(entries.map(e=>e.o))],before=snapshotObjs(objects);
+      if(mode==='paint'&&entries.every(({v})=>v.ci===paletteSel))return;
+      for(const {o,v} of entries)putVoxel(o,v.x,v.y,v.z,mode==='delete'?null:{...cloneVox(v),ci:paletteSel,c:PALETTE[paletteSel]},v.part);
+      refreshScene();const after=snapshotObjs(objects),label=mode==='delete'?'删除选中体素':'选区上色';
+      pushHistory({label,undo:()=>restoreSnapshot(before),redo:()=>restoreSnapshot(after)});toast(label+' · '+entries.length);
+    }
+    $('#paintVoxelSelection').addEventListener('click',()=>editSelectedVoxels('paint'));
+    $('#deleteVoxelSelection').addEventListener('click',()=>editSelectedVoxels('delete'));
+    window.addEventListener('keydown',e=>{
+      if(state.mode!=='edit'||e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
+      if(selectionGesture && ((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())))finishSelectionGesture(true);
+      if(e.key==='Escape'){
+        if(selectionGesture)finishSelectionGesture(true);
+        else if(voxDrag)endVoxDrag({type:'pointercancel',pointerId:voxDrag.id});
+        else if(xform||painting||state.tool==='cursor'||!voxelSelection.size)return;
+        else voxelSelection.clear();
+        render();e.preventDefault();e.stopImmediatePropagation();
+      } else if(e.key.toLowerCase()==='n'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setTool('voxel-select');render();e.preventDefault();}
+      else if((e.key==='Delete'||e.key==='Backspace')&&voxelSelection.size){editSelectedVoxels('delete');e.preventDefault();e.stopImmediatePropagation();}
+    },true);
+
     const undoBtn = document.getElementById('undoBtn');
     const redoBtn = document.getElementById('redoBtn');
     if (undoBtn) undoBtn.addEventListener('click', undo);
     if (redoBtn) redoBtn.addEventListener('click', redo);
     document.addEventListener('keydown', (e) => {
+      if(e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
       if (e.key === 'Alt') { e.preventDefault(); canvas.style.cursor = 'copy'; }
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
@@ -2696,16 +2872,20 @@
     const wrapIdx = (v, mn, n) => (n <= 0 ? v : mn + (((v - mn) % n) + n) % n);
 
     function beginVoxelDrag(e) {
-      const o = activeObj();
-      if (!o || !hover) return false;
+      const rect = canvas.getBoundingClientRect();
+      const hit=pickAny(e.clientX-rect.left,e.clientY-rect.top);
+      if(!hit||hit.wall)return false;
+      const o=SCENE.objects.find(o=>o.id===hit.obj);hover=hit;
+      if(!o)return false;
       const cell = o.voxels.find((v) => v.part === hover.part && v.x === hover.x && v.y === hover.y && v.z === hover.z);
       if (!cell) return false;
-      const rect = canvas.getBoundingClientRect();
+      if(voxelSelection.size&&!voxelSelection.has(VS.key(o.id,cell))){toast('请拖动选中的体素，或先清空选区');return false;}
       // 高亮面是一个平面：只允许沿该平面内的两根轴移动（面法线方向不参与判定）
       voxDrag = {
         o, id: e.pointerId, x: e.clientX, y: e.clientY,
         cell: cloneVox(cell),
         base: o.voxels.map(cloneVox),
+        snapshot:snapshotObjs([o])[0],
         px: e.clientX - rect.left, py: e.clientY - rect.top,
         nAxis: (hover.face >> 1),
         axis: null, steps: 0, moved: false
@@ -2718,7 +2898,7 @@
       return true;
     }
 
-    /* 整物体平移：抓住一个体素时，物体内同一节段坐标空间的所有体素一起移动。
+    /* 有选区时只移动被抓物体的选中体素，无选区时移动该物体的全部体素。
        轴由拖拽方向判定，按整格位移；包围盒不变，各轴越界后从对侧绕回。 */
     function applyVoxDrag() {
       const d = voxDrag;
@@ -2733,13 +2913,11 @@
         else if (d.axis === 2) n.z = wrapIdx(v.z + d.steps, b.mn[2], size[2]);
         return n;
       };
-      o.voxels = moved ? d.base.map(shift) : d.base.map(cloneVox);
-      delete o._map;
-      if (moved) recomputeNormals(o.voxels);
+      if(!mapEditSnapshots([d.snapshot],moved?shift:cloneVox,false,false))return;
       d.moved = moved;
       // 高亮跟随被抓的体素，避免拖拽时提示停在旧位置
       if (moved && hover && d.axis != null) {
-        const hv = shift(hover);
+        const hv = shift(d.cell);
         hover = { ...hover, x: hv.x, y: hv.y, z: hv.z };
       }
       refreshXform();
@@ -2785,11 +2963,12 @@
       canvas.removeEventListener('pointerup', endVoxDrag, true);
       canvas.removeEventListener('pointercancel', endVoxDrag, true);
       try { if (canvas.hasPointerCapture(d.id)) canvas.releasePointerCapture(d.id); } catch (_) {}
-      if (e?.type === 'pointercancel') { d.o.voxels = d.base.map(cloneVox); delete d.o._map; refreshXform(); return; }
+      if (e?.type === 'pointercancel') { restoreSnapshot([d.snapshot]); return; }
       if (!d.moved) return;
-      const before = [{ id: d.o.id, box: cloneBox(d.o.box), voxels: d.base }];
+      const before = [d.snapshot];
       const after = snapshotObjs([d.o]);
-      pushHistory({ label: '移动物体体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
+      if(sameSnapshot(before[0],after[0]))return;
+      pushHistory({ label: d.snapshot.selection.length?'移动选中体素':'移动物体体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
     }
 
     canvas.addEventListener('pointerdown', (e) => {
@@ -2901,6 +3080,7 @@
       },
       onDragEnd: () => { dragAnchor = null; },
       onViewChange: () => {
+        finishSelectionGesture(true);
         lastMouse = null; hover = null; if (tip) tip.hidden = true;
         if (justPanned) { justPanned = false; return; }
         // 透视：相机保持在以枢轴为心的球面上（旋转视线而不是甩出画面）
@@ -2954,6 +3134,7 @@
         }
       },
       onPick: (e) => {
+        if(state.tool==='voxel-select')return;
         const rect = canvas.getBoundingClientRect();
         if (state.tool === 'cursor') { placeCursor(e); return; }
         if (e.altKey) { eyedrop(e.clientX - rect.left, e.clientY - rect.top); return; }
@@ -3207,6 +3388,7 @@
       state.pivot = SCENE.center.slice();
       state.fitBox = SCENE.box;
       state.eye = null;
+      finishSelectionGesture(true);voxelSelection.clear();
       state.active = SCENE.objects[0].id;
       state.selected = SCENE.objects[0].id;
       setSel([SCENE.objects[0].id], SCENE.objects[0].id);
@@ -3321,6 +3503,7 @@
     }
 
     const setEditMode = (m) => {
+      finishSelectionGesture(true);
       state.mode = m;
       syncToolForMode();
       if (m === 'edit') {
@@ -3662,7 +3845,7 @@
     }
     bindSubmit('cursorForm',()=>setCursor(readNumbers(['cursorX','cursorY','cursorZ'])));
     $('#cursorToOrigin')?.addEventListener('click',()=>{if(activeObj())setCursor(originWorld(activeObj()));});
-    $('#cursorToSelection')?.addEventListener('click',()=>{if(selObjs().length)setCursor(unionBox(selObjs()).c);});
+    $('#cursorToSelection')?.addEventListener('click',()=>{if(selObjs().length)setCursor(editMode()&&voxelSelection.size?selectionCenter():unionBox(selObjs()).c);});
     $('#cursorReset')?.addEventListener('click',()=>setCursor([0,0,0]));
     for(const [id,key,label] of [['pivotMode','pivot','切换变换中心'],['transformSpace','space','切换坐标轴'],['cursorSnap','cursorSnap','切换游标吸附']])
       $('#'+id)?.addEventListener('change',event=>updateToolState(label,{[key]:event.target.value}));
