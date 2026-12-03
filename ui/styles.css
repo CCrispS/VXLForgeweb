@@ -1696,8 +1696,6 @@ body.snap-on #hudSnapChip {
 }
 
 /* 编辑模式 + 变换光标：临时停用笔刷修改，避免边变换边改体素 */
-body.xform-tool-edit .area-brush .panel-body { opacity: .4; pointer-events: none; filter: saturate(.55); }
-body.xform-tool-edit .area-brush .panel-head::after { content: "变换中 · 笔刷暂停"; margin-left: auto; font-size: 11px; color: #f0a63c; white-space: nowrap; }
 /* Cursor and object pose controls; the viewport remains the main workspace. */
 body.mode-object .area-edit.pose-panel { opacity: 1; }
 .model-grid { grid-template-columns:196px 152px minmax(330px,1fr) 224px 196px; }

@@ -1578,7 +1578,6 @@
       drawToolGizmo();
       drawReferenceMarkers();
       syncPosePanel();
-      document.body.classList.toggle('xform-tool-edit', state.mode === 'edit' && state.tool !== 'select');
       const hv = document.getElementById('hudView');
       if (hv) {
         const name = CAM_LABEL[state.cam] || state.cam;
@@ -2610,7 +2609,6 @@
         if (voxelBlock) voxelBlock.hidden = brush.bmode !== 'voxel';
       };
       bmodeBtns.forEach((b) => b.addEventListener('click', () => {
-        if (state.mode === 'edit' && state.tool !== 'select') return;
         brush.bmode = b.dataset.bmode;
         syncBmode();
         saveBrush();
