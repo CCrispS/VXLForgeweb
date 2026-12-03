@@ -2269,7 +2269,6 @@
     const strokeGhosts = [];
     let strokeBoxes = [];
     let strokeAddBase = null;
-    let wallToastShown = false;
     // 删除后“假装体素还在”：把它朝向相机的所有面都记为 ghost，光标在这块的任何一侧都保持高亮
     const ghostFacesOf = (h) => {
       if (h.wall) return [];
@@ -2291,7 +2290,7 @@
       return out;
     };
 
-    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; wallToastShown = false; }
+    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; }
 
     function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
@@ -2516,35 +2515,10 @@
       return { x: cell[0], y: cell[1], z: cell[2], face, part: o.parts[0], obj: o.id, wall: true, poly };
     }
 
-    // 点偏几像素时吸附到最近的可见面，避免落入包围盒空腔后“点不动”
-    function pickNear(px, py, radius = 16) {
-      let best = null, bestD = radius * radius;
-      const seg2 = (x1, y1, x2, y2) => {
-        const dx = x2 - x1, dy = y2 - y1;
-        const l = dx * dx + dy * dy || 1;
-        let t = ((px - x1) * dx + (py - y1) * dy) / l;
-        t = Math.max(0, Math.min(1, t));
-        const qx = x1 + dx * t - px, qy = y1 + dy * t - py;
-        return qx * qx + qy * qy;
-      };
-      for (const f of faceList) {
-        const p = f.poly;
-        if (!p || p.length < 4) continue;
-        let d = Infinity;
-        for (let i = 0; i < 4; i++) {
-          const a = p[i], b = p[(i + 1) % 4];
-          d = Math.min(d, seg2(a[0], a[1], b[0], b[1]));
-        }
-        if (d < bestD) { bestD = d; best = { x: f.x, y: f.y, z: f.z, face: f.face, part: f.part, obj: f.obj, poly: p.slice(), snap: true }; }
-      }
-      return best;
-    }
     function pickAny(px, py, ignore) {
       const h = pickFace(faceList, px, py, ignore);
       if (h && h.blocked) return null;
       if (h) return h;
-      const snap = pickNear(px, py, 14);
-      if (snap) return snap;
       if (state.mode === 'edit') return pickBoxWall(px, py);
       return null;
     }
@@ -2570,11 +2544,6 @@
       const obj = objById(h.obj || SCENE.byPart[h.part] || state.active);
       if (!obj) return;
       const n = faceNormal(h.face);
-      // 内部空腔（拾取到的是包围盒远侧内壁）不可见，增加时直接忽略并提示，避免产生看不见的体素
-      if (effMode() === 'add' && h.wall) {
-        if (!wallToastShown) { toast('这里是内部空腔，请点在可见表面上'); wallToastShown = true; }
-        return;
-      }
       // 增加时若法线方向下一格已被占用（例如贴着别的节段），向外找第一个空格，保证点得动
       const addNow = effMode() === 'add' && !h.wall;
       let adv = 0;
