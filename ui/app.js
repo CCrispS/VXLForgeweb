@@ -2625,12 +2625,13 @@
           saveBrush();
         });
       }
-      const sym = [...brushPanel.querySelectorAll('.check input')];
+      const symBtns = [...brushPanel.querySelectorAll('#symSeg button')];
       ['x', 'y', 'z'].forEach((ax, i) => {
-        if (!sym[i]) return;
-        sym[i].checked = !!brush.sym[ax];
-        sym[i].addEventListener('change', () => {
-          brush.sym[ax] = sym[i].checked;
+        if (!symBtns[i]) return;
+        symBtns[i].classList.toggle('on', !!brush.sym[ax]);
+        symBtns[i].addEventListener('click', () => {
+          brush.sym[ax] = !brush.sym[ax];
+          symBtns[i].classList.toggle('on', brush.sym[ax]);
           saveBrush();
         });
       });
