@@ -1098,7 +1098,7 @@
     const panX = opts.panX ?? 0;
     const panY = opts.panY ?? 0;
     const camMode = opts.cam || 'ortho';
-    // 预览版：透视/自由暂用正交几何（真透视投影留待渲染层），保证几何正确与稳定
+    // 透视与自由相机共享透视投影；其余视图使用平行投影。
     const perspMode = camMode === 'persp' || camMode === 'free';
     const pose = opts.pose || null;
     const mode = opts.mode || 'color';
@@ -1108,7 +1108,6 @@
     const cy = h / 2 + panY;
     const CENTER = opts.center || SCENE.center;
     let CTR = CENTER;
-    const centerDist = (p, eye) => Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
 
     let project, depthOf, scaleRef = 10, eye = null, focal = 0, camDist = 0;
     if (perspMode) {
@@ -1164,6 +1163,8 @@
     // painter order: far -> near
     const drawList = [];
     const poseFrames = new Map();
+    const occupiedGrids = new Map();
+    const cellKey = (x,y,z) => x+','+y+','+z;
     for (const v of opts.voxels || SCENE.all) {
       const object=SCENE.objects.find(o=>o.id===v.obj);
       if (object?.vexObject?.visible === false) continue;
@@ -1171,8 +1172,13 @@
       const matrix=objectMatrix(object);
       const key=JSON.stringify([v.obj,v.part]);
       if(!poseFrames.has(key))poseFrames.set(key,FACES.map(face=>M.normal(matrix,tr?tr.nrm(face.n):face.n)));
+      // 只用本次实际显示的体素遮挡邻面。动画部件各自运动，不能仅凭原始坐标互相遮挡。
+      const gridKey=JSON.stringify([v.obj,tr?v.part:null]);
+      if(!occupiedGrids.has(gridKey))occupiedGrids.set(gridKey,new Set());
+      const occupied=occupiedGrids.get(gridKey);
+      occupied.add(cellKey(v.x,v.y,v.z));
       const c = M.point(matrix,tr ? tr.pt([v.x + 0.5, v.y + 0.5, v.z + 0.5]) : [v.x + 0.5, v.y + 0.5, v.z + 0.5]);
-      drawList.push({ v, tr, matrix, normals:poseFrames.get(key), depth: depthOf(c), pos: c });
+      drawList.push({ v, tr, matrix, occupied, normals:poseFrames.get(key), depth: depthOf(c) });
     }
     drawList.sort((a, b) => (perspMode ? b.depth - a.depth : a.depth - b.depth));
 
@@ -1228,12 +1234,15 @@
       const selected=opts.selection?.has(window.VFSelection.key(v.obj,v));
       for (let f = 0; f < 6; f++) {
         const face = FACES[f];
+        if(item.occupied.has(cellKey(v.x+face.n[0],v.y+face.n[1],v.z+face.n[2])))continue;
         const n = item.normals[f];
         const dot = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
+        const localFaceCenter=[v.x+0.5+face.n[0]*0.5,v.y+0.5+face.n[1]*0.5,v.z+0.5+face.n[2]*0.5];
+        const faceCenter=M.point(matrix,tr?tr.pt(localFaceCenter):localFaceCenter);
         const facing = perspMode
-          ? n[0] * (eye[0] - item.pos[0]) + n[1] * (eye[1] - item.pos[1]) + n[2] * (eye[2] - item.pos[2])
+          ? n[0] * (eye[0] - faceCenter[0]) + n[1] * (eye[1] - faceCenter[1]) + n[2] * (eye[2] - faceCenter[2])
           : n[0] * frame.view[0] + n[1] * frame.view[1] + n[2] * frame.view[2];
-        if (facing <= 0.02) continue; // faces pointing away from camera
+        if (facing <= 1e-9) continue; // test the face plane, including grazing views
         const inten = 0.58 + 0.42 * Math.max(0, dot);
 
         let fill;
@@ -1564,7 +1573,6 @@
       faceList = [];
       const editing = state.mode === 'edit';
       const sel = selObjs();
-      const primary = SCENE.objects.find((o) => o.id === state.active) || sel[0] || SCENE.objects[0];
       drawModel(canvas, {
         voxels: editing ? sel.flatMap((o) => o.voxels) : SCENE.all,
         // 相机取景始终按整个世界计算：切换模式只换内容，不动相机
@@ -1573,7 +1581,6 @@
         center: state.pivot,
         outline: editing ? null : sel.map((o) => ({ box: o.box, matrix: objectMatrix(o), active: o.id === state.selected })),
         outlineSolid: editing ? sel.map((o) => ({ box: o.box, matrix: objectMatrix(o), active: o.id === state.selected })) : null,
-        occludeVoxels: editing ? primary.voxels : null,
         cam: state.cam,
         eye: state.eye,
         grid: state.grid && state.mode === 'object',

@@ -119,6 +119,7 @@ node tests/brush-regression.cjs
 node tests/brush-placement.cjs
 node tests/voxel-selection-math.cjs
 node tests/voxel-selection.cjs
+node tests/render-occlusion.cjs
 ```
 
 检查包括：复制与保存重开、部件隔离、笔刷、撤销、文件打开保护、元数据保真、工作区切换，以及原点不跳动、游标吸附、负世界坐标、局部轴、连续旋转不损失体素、变换后拾取与空包围盒绘制。数学检查验证矩阵组合、逆矩阵、固定枢轴及法线方向；浏览器检查启动临时本地服务器，把结果 JSON 和截图写到系统临时目录，完成后关闭浏览器和服务器。
@@ -132,6 +133,8 @@ node tests/voxel-selection.cjs
 `brush-placement.cjs` 验证尺寸 1 的六个面 × 自由/X/Y/Z 约束、球体/线段/平面、旋转和非均匀缩放、Shift 反向、线段拖动、已占用格不改色、包围盒边界、空物体绘制及撤销保存。
 
 `voxel-selection.cjs` 验证三种体素选择方式、组合键、交互取消、局部编辑与撤销、碰撞和坐标边界、物体/节段隔离、工作区暂存和完整模型保存；`voxel-selection-math.cjs` 检查唯一标识、集合运算与二维/三维范围。
+
+`render-occlusion.cjs` 验证相邻体素的内部面剔除、空洞和删除后的表面恢复、掠射角、物体/动画部件隔离，以及履带连续视角下的实际绘制与鼠标拾取。它用独立的射线与体素相交计算核对绘制顺序，并对避开抗锯齿边缘的像素核对颜色。
 
 ## 仓库结构
 
