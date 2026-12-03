@@ -41,7 +41,7 @@ python -m http.server 8080
 - 工具条最左是四个**光标模式**：选择、移动、旋转、缩放；后三种带 Blender 风格 gizmo。
 - 物体模式：点选、`Shift` 加选、空白拖拽框选；`Shift+D` 原地复制；`Backspace` 删除。
 - 编辑模式：增/移除/上色笔刷，`Ctrl+左键拖动` 抓取物体内全部体素做轴向整格移动（只沿高亮面内的两根轴，包围盒不变，越界绕回）。
-- `Ctrl+Z` / `Ctrl+Shift+Z` 撤销重做；`Alt+点击` 拾取颜色；中键旋转视图，`Shift+中键` 平移，滚轮推拉。
+- `Shift+右键` 在任意非游标光标下放置 3D 游标；`Ctrl+Z` / `Ctrl+Shift+Z` 撤销重做；`Alt+点击` 拾取颜色；中键旋转视图，`Shift+中键` 平移，滚轮推拉。
 - 调色板支持导入自己的 `.pal`（768 B，6-bit VGA）。
 
 ![变换 gizmo](docs/screenshots/gmove.png)

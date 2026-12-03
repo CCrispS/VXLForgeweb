@@ -1407,6 +1407,10 @@
         hooks.onDragStart && hooks.onDragStart();
       } else if (e.button === 0 && hooks.onPick) {
         hooks.onPick(e);
+      } else if (e.button === 2 && e.shiftKey && hooks.onShiftRightPick) {
+        // Shift + 右键：在非游标光标下也能直接放置 3D 游标
+        e.preventDefault();
+        hooks.onShiftRightPick(e);
       }
     });
 
@@ -2795,6 +2799,10 @@
         const rect = canvas.getBoundingClientRect();
         lastMouse = { px: e.clientX - rect.left, py: e.clientY - rect.top, e };
         schedule();
+      },
+      onShiftRightPick: (e) => {
+        // 游标光标本身用左键放置；其余光标用 Shift+右键快捷放置
+        if (state.tool !== 'cursor') placeCursor(e);
       },
       onDragStart: () => {
         dragAnchor = canvas._project ? canvas._project(activePivot()) : null;
