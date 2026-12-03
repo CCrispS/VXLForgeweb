@@ -2646,29 +2646,30 @@
       return true;
     }
 
+    /* 整物体平移：抓住一个体素时，物体内同一节段坐标空间的所有体素一起移动。
+       轴由拖拽方向判定，按整格位移；包围盒不变，各轴越界后从对侧绕回。 */
     function applyVoxDrag() {
       const d = voxDrag;
       if (!d) return;
       const o = d.o, b = o.box;
       const size = [b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2]];
-      const map = new Map();
-      for (const v of d.base) {
-        if (v.part === d.cell.part && v.x === d.cell.x && v.y === d.cell.y && v.z === d.cell.z) continue;
-        map.set(sectionVoxelKey(v.part, v.x, v.y, v.z), cloneVox(v));
-      }
-      let tx = d.cell.x, ty = d.cell.y, tz = d.cell.z;
-      if (d.steps) {
-        if (d.axis === 0) tx = wrapIdx(d.cell.x + d.steps, b.mn[0], size[0]);
-        else if (d.axis === 1) ty = wrapIdx(d.cell.y + d.steps, b.mn[1], size[1]);
-        else tz = wrapIdx(d.cell.z + d.steps, b.mn[2], size[2]);
-      }
-      // 目标格被占用时不覆盖，保持原格（环绕路径被挡住）
-      if (map.has(sectionVoxelKey(d.cell.part, tx, ty, tz))) { tx = d.cell.x; ty = d.cell.y; tz = d.cell.z; }
-      d.moved = tx !== d.cell.x || ty !== d.cell.y || tz !== d.cell.z;
-      map.set(sectionVoxelKey(d.cell.part, tx, ty, tz), { ...cloneVox(d.cell), x: tx, y: ty, z: tz });
-      o.voxels = d.moved ? [...map.values()] : d.base.map(cloneVox);
+      const moved = d.steps !== 0;
+      const shift = (v) => {
+        const n = cloneVox(v);
+        if (d.axis === 0) n.x = wrapIdx(v.x + d.steps, b.mn[0], size[0]);
+        else if (d.axis === 1) n.y = wrapIdx(v.y + d.steps, b.mn[1], size[1]);
+        else if (d.axis === 2) n.z = wrapIdx(v.z + d.steps, b.mn[2], size[2]);
+        return n;
+      };
+      o.voxels = moved ? d.base.map(shift) : d.base.map(cloneVox);
       delete o._map;
-      if (d.moved) recomputeNormals(o.voxels);
+      if (moved) recomputeNormals(o.voxels);
+      d.moved = moved;
+      // 高亮跟随被抓的体素，避免拖拽时提示停在旧位置
+      if (moved && hover && d.axis != null) {
+        const hv = shift(hover);
+        hover = { ...hover, x: hv.x, y: hv.y, z: hv.z };
+      }
       refreshXform();
     }
 
@@ -2715,7 +2716,7 @@
       if (!d.moved) return;
       const before = [{ id: d.o.id, box: cloneBox(d.o.box), voxels: d.base }];
       const after = snapshotObjs([d.o]);
-      pushHistory({ label: '移动体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
+      pushHistory({ label: '移动物体体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
     }
 
     canvas.addEventListener('pointerdown', (e) => {
