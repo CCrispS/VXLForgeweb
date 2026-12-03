@@ -2548,7 +2548,8 @@
       const addNow = effMode() === 'add' && !h.wall;
       let adv = 0;
       // 一次笔画内锚点固定：拖动时不再沿法线逐格推进，否则会垒成柱状。
-      if (addNow && !strokeAddBase) {
+      // 笔刷大小为 1 时严格落在高亮面的相邻格（不做沿法线找空位的偏移）
+      if (addNow && brush.size > 1 && !strokeAddBase) {
         const oIdx = objIndex(obj);
         const oPart = obj.parts.includes(h.part) ? h.part : obj.parts[0];
         while (adv < 7 && oIdx.has(sectionVoxelKey(oPart, h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
