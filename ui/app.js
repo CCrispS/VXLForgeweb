@@ -2405,11 +2405,11 @@
       return out;
     }
 
-    function brushCells(h, adv = 0, baseOverride = null) {
+    function brushCells(h) {
       const n = faceNormal(h.face);
-      const base = baseOverride || ((effMode() === 'add' && !h.wall)
-        ? [h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)]
-        : [h.x, h.y, h.z]);
+      const base = (effMode() === 'add' && !h.wall)
+        ? [h.x + n[0], h.y + n[1], h.z + n[2]]
+        : [h.x, h.y, h.z];
       if (brush.axis !== 'free' && strokeStart) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
         for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
@@ -2543,32 +2543,8 @@
       if (!h) return;
       const obj = objById(h.obj || SCENE.byPart[h.part] || state.active);
       if (!obj) return;
+      const cells = brushCells(h);
       const n = faceNormal(h.face);
-      // 增加时若法线方向下一格已被占用（例如贴着别的节段），向外找第一个空格，保证点得动
-      const addNow = effMode() === 'add' && !h.wall;
-      let adv = 0;
-      // 一次笔画内锚点固定：拖动时不再沿法线逐格推进，否则会垒成柱状。
-      // 增加的目标格：尺寸 1 严格取高亮面外侧一格；若该格被占/越界，则退而取相邻的空格，避免静默失败
-      if (addNow && !strokeAddBase) {
-        const oIdx = objIndex(obj);
-        const oPart = obj.parts.includes(h.part) ? h.part : obj.parts[0];
-        const idxKey = (x, y, z) => sectionVoxelKey(oPart, x, y, z);
-        const free = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x <= 255 && y <= 255 && z <= 255 && !oIdx.has(idxKey(x, y, z));
-        if (brush.size > 1) {
-          while (adv < 7 && oIdx.has(idxKey(h.x + n[0] * (adv + 1), h.y + n[1] * (adv + 1), h.z + n[2] * (adv + 1)))) adv++;
-        }
-        let bx = h.x + n[0] * (adv + 1), by = h.y + n[1] * (adv + 1), bz = h.z + n[2] * (adv + 1);
-        if (!free(bx, by, bz)) {
-          // 严格格不可用（贴边越界或被邻接体素占住）：在 6 邻域里找最近的空格
-          const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-          let pick = null;
-          for (const d of dirs) { const c = [h.x + d[0], h.y + d[1], h.z + d[2]]; if (free(c[0], c[1], c[2])) { pick = c; break; } }
-          if (!pick) { toast('此处没有可放置的空位'); return; }
-          bx = pick[0]; by = pick[1]; bz = pick[2];
-        }
-        strokeAddBase = [bx, by, bz];
-      }
-      const cells = brushCells(h, adv, addNow ? strokeAddBase : null);
       const color = PALETTE[paletteSel] || '#b8b0a0';
       // 多选编辑：以命中物体为基准，把同一笔按各自包围盒最小角的偏移同步到其它选中物体
       const targets = state.mode !== 'edit'
@@ -2577,34 +2553,25 @@
       const ctr = (o) => o.box ? [(o.box.mn[0] + o.box.mx[0]) / 2, (o.box.mn[1] + o.box.mx[1]) / 2, (o.box.mn[2] + o.box.mx[2]) / 2] : [0, 0, 0];
       const base = ctr(obj);
       const mode = effMode();
-      // putVoxel 会按包围盒裁剪；增加一格越界时先把盒扩到包含它
-      const growTo = (o, x, y, z) => {
-        if (!o.box) return;
-        o.box.mn = [Math.min(o.box.mn[0], x), Math.min(o.box.mn[1], y), Math.min(o.box.mn[2], z)];
-        o.box.mx = [Math.max(o.box.mx[0], x + 1), Math.max(o.box.mx[1], y + 1), Math.max(o.box.mx[2], z + 1)];
-      };
       for (const t of targets) {
         const tc = ctr(t);
         const off = [Math.round(tc[0] - base[0]), Math.round(tc[1] - base[1]), Math.round(tc[2] - base[2])];
         const part = t.parts.includes(h.part) ? h.part : t.parts[0];
         const idx = objIndex(t);
-        const box0 = t.box ? { mn: t.box.mn.slice(), mx: t.box.mx.slice() } : null;
         const seen = new Set();
         cells.forEach(([x0, y0, z0]) => {
           const x = x0 + off[0], y = y0 + off[1], z = z0 + off[2];
-          // VEX 坐标恒为 0..255；增加允许越出包围盒（随后自动扩张），移除/上色仍限制在盒内。
-          if (![x,y,z].every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) return;
-          if (mode !== 'add' && t.box &&
-              ![x,y,z].every((v,a) => v >= Math.ceil(t.box.mn[a]-1e-6) && v < Math.ceil(t.box.mx[a]-1e-6))) return;
+          // 与上游一致：同步偏移后再按目标盒与 VEX 字节坐标裁剪
+          if (![x, y, z].every((v, a) => Number.isInteger(v) && v >= 0 && v <= 255 &&
+              (!t.box || (v >= Math.ceil(t.box.mn[a] - 1e-6) && v < Math.ceil(t.box.mx[a] - 1e-6))))) return;
           const key = sectionVoxelKey(part, x, y, z);
           if (seen.has(key)) return; // 镜像 / 同步编辑可能命中同一格，只处理一次
           seen.add(key);
           const cur = idx.get(key) || null;
-          // 增加只补空格：已占用的格跳过，绝不改它的颜色；移除/上色只处理已存在的格
+          // 相对上游只保留这一处修正：增加只补空格，不覆盖已有体素的颜色
           if (mode === 'add' ? !!cur : !cur) return;
           recordChange(t, x, y, z, part);
           if (mode === 'add') {
-            growTo(t, x, y, z);
             putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: n.slice(), part });
             if (painting) strokeIgnore.add(x + ',' + y + ',' + z);
           } else if (mode === 'remove') {
@@ -2613,18 +2580,9 @@
             putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
           }
         });
-        if (mode === 'add') {
-          expandBoxToVoxels(t);
-          if (box0 && !strokeBoxes.some((b) => b.objId === t.id) &&
-              (t.box.mn[0] !== box0.mn[0] || t.box.mn[1] !== box0.mn[1] || t.box.mn[2] !== box0.mn[2] ||
-               t.box.mx[0] !== box0.mx[0] || t.box.mx[1] !== box0.mx[1] || t.box.mx[2] !== box0.mx[2])) {
-            strokeBoxes.push({ objId: t.id, before: box0, after: { mn: t.box.mn.slice(), mx: t.box.mx.slice() } });
-          }
-        }
       }
       refreshScene();
     }
-
     /* 笔刷面板绑定（设定持久化到 localStorage['vf.brush']） */
     const brushPanel = document.querySelector('.area-brush');
     if (brushPanel) {
