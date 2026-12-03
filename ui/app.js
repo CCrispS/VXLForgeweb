@@ -846,8 +846,9 @@
     const rect = canvas.getBoundingClientRect();
     const w = rect.width || canvas.clientWidth || 300;
     const h = rect.height || canvas.clientHeight || 150;
-    canvas.width = Math.max(1, Math.round(w * dpr));
-    canvas.height = Math.max(1, Math.round(h * dpr));
+    const width=Math.max(1,Math.round(w*dpr)),height=Math.max(1,Math.round(h*dpr));
+    if(canvas.width!==width)canvas.width=width;
+    if(canvas.height!==height)canvas.height=height;
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx, w, h };
@@ -1161,25 +1162,45 @@
     }
 
     // painter order: far -> near
-    const drawList = [];
+    let drawList = [];
     const poseFrames = new Map();
+    const objectsById=new Map(SCENE.objects.map(o=>[o.id,o]));
     const occupiedGrids = new Map();
     const cellKey = (x,y,z) => x+','+y+','+z;
-    for (const v of opts.voxels || SCENE.all) {
-      const object=SCENE.objects.find(o=>o.id===v.obj);
+    // Reuse surface geometry while only the camera/selection changes. Scene edits
+    // replace SCENE in refreshScene, so no stale neighbor or transform data survives.
+    const cacheKey=!pose?(opts.geometryKey??(!opts.voxels?'all':null)):null;
+    const geometryCache=SCENE.renderGeometry||(SCENE.renderGeometry=new Map());
+    const cached=cacheKey!==null?geometryCache.get(cacheKey):null;
+    if(cached){
+      drawList=cached;
+      const frames=new Set(drawList.map(item=>item.geometry));for(const frame of frames)frame.corners.clear();
+    }else for (const v of opts.voxels || SCENE.all) {
+      const object=objectsById.get(v.obj);
       if (object?.vexObject?.visible === false) continue;
       const tr = transforms ? transforms[v.part] : null;
-      const matrix=objectMatrix(object);
       const key=JSON.stringify([v.obj,v.part]);
-      if(!poseFrames.has(key))poseFrames.set(key,FACES.map(face=>M.normal(matrix,tr?tr.nrm(face.n):face.n)));
+      if(!poseFrames.has(key)){
+        const matrix=objectMatrix(object);
+        poseFrames.set(key,{matrix,normals:FACES.map(face=>M.normal(matrix,tr?tr.nrm(face.n):face.n)),offsets:FACES.map(face=>M.vector(matrix,tr?tr.nrm(face.n):face.n).map(n=>n*.5)),corners:new Map()});
+      }
+      const geometry=poseFrames.get(key),matrix=geometry.matrix;
       // 只用本次实际显示的体素遮挡邻面。动画部件各自运动，不能仅凭原始坐标互相遮挡。
       const gridKey=JSON.stringify([v.obj,tr?v.part:null]);
       if(!occupiedGrids.has(gridKey))occupiedGrids.set(gridKey,new Set());
       const occupied=occupiedGrids.get(gridKey);
       occupied.add(cellKey(v.x,v.y,v.z));
       const c = M.point(matrix,tr ? tr.pt([v.x + 0.5, v.y + 0.5, v.z + 0.5]) : [v.x + 0.5, v.y + 0.5, v.z + 0.5]);
-      drawList.push({ v, tr, matrix, occupied, normals:poseFrames.get(key), depth: depthOf(c) });
+      drawList.push({ v, tr, matrix, occupied, geometry, pos:c, normals:geometry.normals, depth: depthOf(c) });
     }
+    if(!cached){
+      drawList=drawList.filter(item=>{
+        const v=item.v;item.exposed=FACES.map(face=>!item.occupied.has(cellKey(v.x+face.n[0],v.y+face.n[1],v.z+face.n[2])));
+        return item.exposed.some(Boolean);
+      });
+      if(cacheKey!==null){if(geometryCache.size>=8)geometryCache.clear();geometryCache.set(cacheKey,drawList);}
+    }
+    for(const item of drawList)item.depth=depthOf(item.pos);
     drawList.sort((a, b) => (perspMode ? b.depth - a.depth : a.depth - b.depth));
 
     const edge = opts.edges !== false;
@@ -1234,11 +1255,10 @@
       const selected=opts.selection?.has(window.VFSelection.key(v.obj,v));
       for (let f = 0; f < 6; f++) {
         const face = FACES[f];
-        if(item.occupied.has(cellKey(v.x+face.n[0],v.y+face.n[1],v.z+face.n[2])))continue;
+        if(!item.exposed[f])continue;
         const n = item.normals[f];
         const dot = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
-        const localFaceCenter=[v.x+0.5+face.n[0]*0.5,v.y+0.5+face.n[1]*0.5,v.z+0.5+face.n[2]*0.5];
-        const faceCenter=M.point(matrix,tr?tr.pt(localFaceCenter):localFaceCenter);
+        const faceCenter=item.pos.map((n,a)=>n+item.geometry.offsets[f][a]);
         const facing = perspMode
           ? n[0] * (eye[0] - faceCenter[0]) + n[1] * (eye[1] - faceCenter[1]) + n[2] * (eye[2] - faceCenter[2])
           : n[0] * frame.view[0] + n[1] * frame.view[1] + n[2] * frame.view[2];
@@ -1258,10 +1278,13 @@
         ctx.beginPath();
         for (let k = 0; k < 4; k++) {
           const c = face.v[k];
-          let p = [v.x + c[0], v.y + c[1], v.z + c[2]];
-          if (tr) p = tr.pt(p);
-          p = M.point(matrix,p);
-          const q = project(p, item.zc);
+          const cornerKey=cellKey(v.x+c[0],v.y+c[1],v.z+c[2]);
+          let q=item.geometry.corners.get(cornerKey);
+          if(!q){
+            let p=[v.x+c[0],v.y+c[1],v.z+c[2]];
+            if(tr)p=tr.pt(p);
+            q=project(M.point(matrix,p));item.geometry.corners.set(cornerKey,q);
+          }
           pts.push(q);
           if (k === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
         }
@@ -1494,6 +1517,7 @@
     }
     const VS = window.VFSelection;
     let voxelSelection = new Set((workspaceModelState?.voxels || []).filter(k=>typeof k==='string'));
+    let voxelClipboard=null,pasteStep=0;
     let selectionMode = ['rect','brush','box'].includes(workspaceModelState?.selectionMode) ? workspaceModelState.selectionMode : 'rect';
     let selectionGesture = null;
     let voxelMarquee = null;
@@ -1575,6 +1599,7 @@
       const sel = selObjs();
       drawModel(canvas, {
         voxels: editing ? sel.flatMap((o) => o.voxels) : SCENE.all,
+        geometryKey:editing?JSON.stringify(sel.map(o=>o.id).sort()):'all',
         // 相机取景始终按整个世界计算：切换模式只换内容，不动相机
         fitBox: state.fitBox || SCENE.box,
         fitCenter: SCENE.center,
@@ -1879,8 +1904,8 @@
       }
       return mn.map((n,a)=>(n+mx[a])/2);
     }
-    // Prepare every target before applying: a selected region must not overwrite
-    // stationary voxels or leave the byte-coordinate range during a transform.
+    // Plan from the gesture's original snapshot: occupied destinations are replaced;
+    // returning or cancelling the gesture restores all overwritten cells.
     function mapEditSnapshots(base, mapper, normals=false, expand=true) {
       const limited=base.some(s=>s.selection?.length),plans=[];
       for(const snap of base){
@@ -1890,7 +1915,8 @@
         for(const v of snap.voxels){
           if(limited&&!mask.has(VS.key(snap.id,v)))continue;
           const next=mapper(cloneVox(v),snap),k=sectionVoxelKey(next.part,next.x,next.y,next.z);
-          if(limited && (fixed.has(k)||![next.x,next.y,next.z].every(n=>Number.isInteger(n)&&n>=0&&n<=255))){toast('选区变换受阻：目标已占用或超出 0–255');return false;}
+          if(limited && ![next.x,next.y,next.z].every(n=>Number.isInteger(n)&&n>=0&&n<=255)){toast('选区变换受阻：超出 0–255');return false;}
+          fixed.delete(k);
           moved.set(k,next);if(mask.has(VS.key(snap.id,v)))selected.push(VS.key(snap.id,next));
         }
         if(normals)recomputeNormals([...moved.values()]);
@@ -2751,7 +2777,8 @@
     function syncVoxelSelectionUI() {
       const count=voxelSelection.size;
       $('#voxelSelectionCount').textContent=count+' 个体素';
-      for(const id of ['clearVoxelSelection','paintVoxelSelection','deleteVoxelSelection']) $('#'+id).disabled=state.mode!=='edit'||!count;
+      for(const id of ['clearVoxelSelection','paintVoxelSelection','deleteVoxelSelection','copyVoxelSelection']) $('#'+id).disabled=state.mode!=='edit'||!count;
+      $('#pasteVoxelSelection').disabled=state.mode!=='edit'||!voxelClipboard;
       for(const id of ['hudVoxelSelection','statusVoxelSelection'])$('#'+id).textContent=state.mode==='edit'?count:0;
       $$('[data-selection-mode]').forEach(b=>{b.disabled=state.mode!=='edit';b.classList.toggle('on',b.dataset.selectionMode===selectionMode);b.setAttribute('aria-pressed',String(b.dataset.selectionMode===selectionMode));});
       const hints={rect:'矩形穿透选择，按体素中心判定',brush:'使用当前形状、尺寸、对称与轴约束',box:'拖动连接两个体素或盒内壁，按局部 XYZ 范围选取'};
@@ -2845,8 +2872,42 @@
     }
     $('#paintVoxelSelection').addEventListener('click',()=>editSelectedVoxels('paint'));
     $('#deleteVoxelSelection').addEventListener('click',()=>editSelectedVoxels('delete'));
+    function copyVoxelSelection(){
+      if(state.mode!=='edit'||painting||voxDrag||xform||selectionGesture)return;
+      const entries=selectedEntries();if(!entries.length)return;
+      voxelClipboard=entries.map(({o,v})=>({voxel:cloneVox(v),matrix:objectMatrix(o).slice()}));pasteStep=0;
+      syncVoxelSelectionUI();toast('已复制 '+entries.length+' 个体素');
+    }
+    function pasteVoxelSelection(){
+      if(state.mode!=='edit'||!voxelClipboard||painting||voxDrag||xform||selectionGesture)return;
+      const o=activeObj();if(!o||o.vexObject?.visible===false)return;
+      const inverse=M.inverse(objectMatrix(o)),nextStep=pasteStep+1,plan=new Map();
+      for(const entry of voxelClipboard){
+        const v=cloneVox(entry.voxel),world=M.point(entry.matrix,[v.x+.5,v.y+.5,v.z+.5]);
+        const local=M.point(inverse,world).map(n=>Math.round(n-.5));local[0]+=nextStep;local[1]+=nextStep;
+        if(!local.every(n=>Number.isInteger(n)&&n>=0&&n<=255)){toast('粘贴位置超出 0–255，请调整当前物体位置后重试');return;}
+        [v.x,v.y,v.z]=local;v.part=o.parts.includes(v.part)?v.part:o.parts[0];v.obj=o.id;
+        if(Array.isArray(v.n))v.n=M.normal(inverse,M.normal(entry.matrix,v.n));
+        // Colors belong to the copied content, even after opening a different palette.
+        if(PALETTE[v.ci]!==v.c){v.ci=nearestPaletteIndex(v.c);v.c=PALETTE[v.ci];}
+        plan.set(sectionVoxelKey(v.part,v.x,v.y,v.z),v);
+      }
+      const before=snapshotObjs([o]),selectionBefore=[...voxelSelection];
+      const fixed=o.voxels.filter(v=>!plan.has(sectionVoxelKey(v.part,v.x,v.y,v.z)));
+      o.voxels=[...fixed,...plan.values()];delete o._map;expandBoxToVoxels(o);
+      voxelSelection=new Set([...plan.values()].map(v=>VS.key(o.id,v)));pasteStep=nextStep;
+      refreshScene();const after=snapshotObjs([o]),selectionAfter=[...voxelSelection];
+      pushHistory({label:'粘贴体素',undo:()=>{restoreSnapshot(before);voxelSelection=new Set(selectionBefore);render();},redo:()=>{restoreSnapshot(after);voxelSelection=new Set(selectionAfter);render();}});
+      setTool('voxel-select');render();toast('已粘贴 '+plan.size+' 个体素，可直接移动；重叠格已替换');
+    }
+    $('#copyVoxelSelection').addEventListener('click',copyVoxelSelection);
+    $('#pasteVoxelSelection').addEventListener('click',pasteVoxelSelection);
     window.addEventListener('keydown',e=>{
       if(state.mode!=='edit'||e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&['c','v'].includes(e.key.toLowerCase())){
+        if(e.key.toLowerCase()==='c')copyVoxelSelection();else pasteVoxelSelection();
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
       if(selectionGesture && ((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())))finishSelectionGesture(true);
       if(e.key==='Escape'){
         if(selectionGesture)finishSelectionGesture(true);

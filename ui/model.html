@@ -9,7 +9,7 @@
 <script src="assets/unittem.pal.js" defer></script>
 <script src="transform-math.js?v=20261203-origin" defer></script>
 <script src="voxel-selection.js?v=20261203-selection" defer></script>
-<script src="app.js?v=20261203-surface" defer></script>
+<script src="app.js?v=20261203-selection-copy" defer></script>
 </head>
 <body data-page="model">
 
@@ -163,6 +163,10 @@
           <button class="btn sm" id="clearVoxelSelection" title="清空选区 Esc" aria-label="清空选区">清空</button>
           <button class="btn sm" id="paintVoxelSelection" title="选区上色：使用当前色板颜色" aria-label="选区上色">上色</button>
           <button class="btn sm" id="deleteVoxelSelection" title="删除选中体素 Delete" aria-label="删除选中体素">删除</button>
+        </div>
+        <div class="selection-actions">
+          <button class="btn sm" id="copyVoxelSelection" title="复制选中体素 Ctrl+C">复制</button>
+          <button class="btn sm" id="pasteVoxelSelection" title="粘贴到当前物体 Ctrl+V；每次向局部 X/Y 偏移一格">粘贴</button>
         </div>
         <div class="note selection-hint" id="voxelSelectionHint">矩形穿透选择 · Shift 追加 · Shift+Alt 减选</div>
 

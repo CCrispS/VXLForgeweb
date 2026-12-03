@@ -125,8 +125,32 @@ const sorted=list=>list.map(c=>JSON.stringify(c)).sort();
   await open(fixture([[10,10,10,54,255],[18,10,10,56,255]]));await mode();await rectangle([[10,10,10]]);const ctrlBefore=await exported(),ctrlSelection=await selectedCells(),cp=await face([10,10,10]);await drag(cp,{x:cp.x+40,y:cp.y},['Control']);const ctrlAfter=await exported(),ctrlAfterSelection=await selectedCells();assert.notDeepEqual(ctrlAfter.objects,ctrlBefore.objects);assert.ok(cells(ctrlAfter).some(c=>JSON.stringify(c)===JSON.stringify([18,10,10,56,255])));await history(ctrlBefore,ctrlAfter,ctrlSelection,ctrlAfterSelection);
   results.push('Ctrl drag in selection mode moves the selected subset while retaining unselected cells and history');
 
-  await open(fixture([[10,10,10,54,255],[11,10,10,56,255]]));await mode();const c0=await face([10,10,10]);await page.mouse.click(c0.x,c0.y);const collisionBefore=await exported(),c1=await face([11,10,10]);await drag(c0,c1,['Control']);assert.deepEqual((await exported()).objects,collisionBefore.objects);assert.equal(await page.evaluate(()=>__brush().undo),0);
-  results.push('Moving selected voxels into stationary cells is rejected without overwriting or recording an empty command');
+  await open(fixture([[10,10,10,54,255],[11,10,10,56,255]]));await mode();const c0=await face([10,10,10]);await page.mouse.click(c0.x,c0.y);const collisionBefore=await exported(),collisionSelection=await selectedCells(),c1=await face([11,10,10]);await drag(c0,c1,['Control']);const collisionAfter=await exported();assert.deepEqual(cells(collisionAfter),[[11,10,10,54,255]]);await history(collisionBefore,collisionAfter,collisionSelection,await selectedCells());
+  results.push('Moving selected voxels replaces occupied destinations and undo restores overwritten data and selection');
+
+  await open(fixture([[10,10,10,54,255],[11,10,10,56,255],[12,10,10,57,255]]));await mode();const pass0=await face([10,10,10]);await page.mouse.click(pass0.x,pass0.y);const passBefore=await exported(),pass1=await face([11,10,10]),pass2=await face([12,10,10]);
+  await page.keyboard.down('Control');await page.mouse.move(pass0.x,pass0.y);await page.mouse.down();await page.mouse.move(pass1.x,pass1.y);await page.mouse.move(pass2.x,pass2.y);await page.mouse.up();await page.keyboard.up('Control');
+  assert.deepEqual(sorted(cells(await exported())),sorted([[11,10,10,56,255],[12,10,10,54,255]]));await page.locator('#undoBtn').click();assert.deepEqual((await exported()).objects,passBefore.objects);
+  await page.keyboard.down('Control');await page.mouse.move(pass0.x,pass0.y);await page.mouse.down();await page.mouse.move(pass1.x,pass1.y);await page.keyboard.press('Escape');await page.mouse.up();await page.keyboard.up('Control');assert.deepEqual((await exported()).objects,passBefore.objects);
+  results.push('Dragging through occupied cells restores intermediate destinations, and Esc restores every overwritten voxel');
+
+  await open(fixture([[10,10,10,54,255],[11,11,10,56,255],[18,10,10,57,255]]));await mode();const copyPoint=await face([10,10,10]);await page.mouse.click(copyPoint.x,copyPoint.y);const copyBefore=await exported(),copySelection=await selectedCells(),copyUndo=await page.evaluate(()=>__brush().undo);
+  await page.keyboard.press('Control+c');assert.deepEqual((await exported()).objects,copyBefore.objects);assert.equal(await page.evaluate(()=>__brush().undo),copyUndo);
+  await page.keyboard.press('Control+v');const pasted=await exported();assert.deepEqual(sorted(cells(pasted)),sorted([[10,10,10,54,255],[11,11,10,54,255],[18,10,10,57,255]]));assert.deepEqual(await selectedCells(),sorted([[11,11,10]]));await history(copyBefore,pasted,copySelection,await selectedCells());
+  await page.locator('#pasteVoxelSelection').click();assert.ok(cells(await exported()).some(c=>JSON.stringify(c)===JSON.stringify([12,12,10,54,255])));assert.deepEqual(await selectedCells(),sorted([[12,12,10]]));
+  results.push('Copy preserves source and history; keyboard/button paste replaces overlaps, selects duplicates and supports undo/redo');
+
+  await open(fixture([[255,10,10,54,255]]));await mode();const edgeCopy=await face([255,10,10]);await page.mouse.click(edgeCopy.x,edgeCopy.y);await page.locator('#copyVoxelSelection').click();const edgeBefore=await exported();await page.locator('#pasteVoxelSelection').click();assert.deepEqual((await exported()).objects,edgeBefore.objects);assert.equal(await page.evaluate(()=>__brush().undo),0);
+  await page.locator('#cursorX').fill('42');await page.keyboard.press('Control+v');assert.deepEqual((await exported()).objects,edgeBefore.objects);
+  results.push('Paste rejects byte-coordinate overflow atomically; text-field shortcuts do not paste model data');
+
+  await open(fixture([[10,10,10,54,255]]));await mode();await rectangle([[10,10,10]]);await page.locator('#copyVoxelSelection').click();
+  await open(fixture([],M.translation([2,3,0])));await mode();await page.locator('#pasteVoxelSelection').click();assert.deepEqual(cells(await exported()),[[9,8,10,54,255]]);assert.deepEqual(await selectedCells(),sorted([[9,8,10]]));
+  results.push('Clipboard survives opening another project and maps world positions into a transformed active object');
+
+  const copyParts=fixture([[10,10,10,54,255]]);copyParts.objects[0].sections.push({...structuredClone(copyParts.objects[0].sections[0]),kind:'turret',voxels:block([[10,10,10,55,255]])});
+  await open(copyParts);await mode();await rectangle([[10,10,10]]);assert.equal((await selected()).length,2);await page.locator('#copyVoxelSelection').click();await page.locator('#pasteVoxelSelection').click();const partPaste=await exported();assert.equal(cells(partPaste).length,4);assert.equal((await selected()).length,2);assert.equal(new Set((await selected()).map(v=>v.part)).size,2);
+  results.push('Copy/paste retains overlapping cells in distinct sections and original normal/color bytes');
 
   await open(fixture([[10,10,10,54,255],[18,10,10,56,255]]));await mode();await rectangle([[10,10,10]]);await brush();await page.locator('[title="移除体素"]').click();const r0=await face([10,10,10]),r1=await face([18,10,10]);await drag(r0,r1,[],1);assert.deepEqual(cells(await exported()),[[18,10,10,56,255]]);await page.locator('#undoBtn').click();assert.deepEqual(await selectedCells(),sorted([[10,10,10]]));
   results.push('Erase keeps the selection mask for the entire stroke even after the last selected voxel is removed');
