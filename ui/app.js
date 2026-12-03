@@ -52,6 +52,9 @@
     eraser: '<path d="m4 15 8.5-8.5 6 6L10 21H5.5z"/><path d="M8 21h12"/>',
     line: '<path d="M4 20 20 4"/><circle cx="4" cy="20" r="1.4"/><circle cx="20" cy="4" r="1.4"/>',
     box: '<path d="M4 7h16v13H4zM4 7l3-3h16v13l-3 3"/>',
+    geo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+    voxel: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
+    face: '<path d="M3 13.5 12 5.5l9 8-9 8z"/><path d="M7 13.5 12 9l5 4.5"/>',
     sphere: '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.4"/><ellipse cx="12" cy="12" rx="3.4" ry="8.5"/>',
     move: '<path d="M12 3v18M3 12h18M12 3 9.5 6M12 3l2.5 3M12 21l-2.5-3M12 21l2.5-3M3 12l3-2.5M3 12l3 2.5M21 12l-3-2.5M21 12l-3 2.5"/>',
     scale: '<rect x="4" y="4" width="10" height="10"/><path d="M14 14h6v6h-6zM14 20l6-6"/>',
@@ -1407,6 +1410,10 @@
         hooks.onDragStart && hooks.onDragStart();
       } else if (e.button === 0 && hooks.onPick) {
         hooks.onPick(e);
+      } else if (e.button === 2 && e.shiftKey && hooks.onShiftRightPick) {
+        // Shift + 右键：在非游标光标下也能直接放置 3D 游标
+        e.preventDefault();
+        hooks.onShiftRightPick(e);
       }
     });
 
@@ -1571,7 +1578,6 @@
       drawToolGizmo();
       drawReferenceMarkers();
       syncPosePanel();
-      document.body.classList.toggle('xform-tool-edit', state.mode === 'edit' && state.tool !== 'select');
       const hv = document.getElementById('hudView');
       if (hv) {
         const name = CAM_LABEL[state.cam] || state.cam;
@@ -1668,7 +1674,7 @@
     window.addEventListener('blur', () => held.clear());
     /* ---------------- 笔刷 / 撤销 / 重做 ---------------- */
 
-    const brush = { mode: 'add', shape: 'box', size: 2, axis: 'free', sym: { x: true, y: false, z: false } };
+    const brush = { mode: 'add', shape: 'box', size: 2, axis: 'free', sym: { x: true, y: false, z: false }, bmode: 'voxel' };
     const BRUSH_KEY = 'vf.brush';
     const saveBrush = () => {
       try { localStorage.setItem(BRUSH_KEY, JSON.stringify(brush)); } catch (_) {}
@@ -1680,6 +1686,7 @@
         if (['box', 'sphere', 'line', 'plane'].includes(saved.shape)) brush.shape = saved.shape;
         if (Number(saved.size) >= 1 && Number(saved.size) <= 12) brush.size = Number(saved.size);
         if (['free', 'x', 'y', 'z'].includes(saved.axis)) brush.axis = saved.axis;
+        if (['geo', 'box', 'voxel', 'face'].includes(saved.bmode)) brush.bmode = saved.bmode;
         if (saved.sym && typeof saved.sym === 'object') {
           brush.sym = { x: !!saved.sym.x, y: !!saved.sym.y, z: !!saved.sym.z };
         }
@@ -1764,9 +1771,17 @@
     };
     const toolModeKey = () => (state.mode === 'edit' ? 'edit' : 'object');
     const setToolCursor = () => { if (canvas) canvas.style.cursor = TOOL_CURSOR[state.tool] || 'crosshair'; };
+    // 8 个按钮共用一个“当前激活”状态：5 个光标模式 + 3 个编辑模式（增加/移除/上色）
+    // 编辑模式 + 选择光标 ⇒ 画布左键就是落笔，此时点亮当前笔刷模式；其余情况点亮光标。
+    const paintActive = () => state.mode === 'edit' && state.tool === 'select';
+    let syncPaintButtons = () => {};
     function syncToolButtons() {
-      document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === state.tool));
+      document.querySelectorAll('[data-tool]').forEach((b) => {
+        const lit = b.dataset.tool === state.tool && !(b.dataset.tool === 'select' && paintActive());
+        b.classList.toggle('on', lit);
+      });
       setToolCursor();
+      syncPaintButtons();
     }
     function setTool(t) {
       state.tool = t;
@@ -2252,6 +2267,8 @@
     const effMode = () => strokeMode || brush.mode;
     const strokeIgnore = new Set();
     const strokeGhosts = [];
+    let strokeBoxes = [];
+    let strokeAddBase = null;
     // 删除后“假装体素还在”：把它朝向相机的所有面都记为 ghost，光标在这块的任何一侧都保持高亮
     const ghostFacesOf = (h) => {
       if (h.wall) return [];
@@ -2273,7 +2290,7 @@
       return out;
     };
 
-    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; }
+    function beginStroke() { stroke = new Map(); strokeIgnore.clear(); strokeGhosts.length = 0; strokeBoxes = []; strokeAddBase = null; }
 
     function recordChange(obj, x, y, z, part) {
       if (!stroke) return;
@@ -2287,16 +2304,30 @@
 
     function commitStroke() {
       if (!stroke) return;
-      if (!stroke.size) { stroke = null; return; }
+      if (!stroke.size) {
+        if (strokeMode === 'add') toast('增加：此处没有空位（已被占满）');
+        stroke = null;
+        return;
+      }
       const changes = [...stroke.values()];
+      const boxes = strokeBoxes.slice();
+      const setBox = (o, b) => { o.box.mn = b.mn.slice(); o.box.mx = b.mx.slice(); };
       changes.forEach((c) => {
         const v = objIndex(objById(c.objId)).get(sectionVoxelKey(c.part, c.x, c.y, c.z));
         c.after = v ? cloneVox(v) : null;
       });
       pushHistory({
         label: `笔刷 · ${changes.length} 体素`,
-        undo: () => { for (let i = changes.length - 1; i >= 0; i--) applyChange(changes[i], 'before'); },
-        redo: () => { for (const c of changes) applyChange(c, 'after'); }
+        undo: () => {
+          // 先删体素再缩盒：putVoxel 会按盒裁剪，盒先缩回会导致删不掉越界格。
+          for (let i = changes.length - 1; i >= 0; i--) applyChange(changes[i], 'before');
+          for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.before); }
+        },
+        redo: () => {
+          // 先扩盒再加体素，顺序与 undo 相反。
+          for (const b of boxes) { const o = objById(b.objId); if (o && o.box) setBox(o, b.after); }
+          for (const c of changes) applyChange(c, 'after');
+        }
       });
       stroke = null;
       refreshScene();
@@ -2374,11 +2405,18 @@
       return out;
     }
 
-    function brushCells(h) {
+    // Axis constraints and line strokes start at the cell being edited, not
+    // the supporting voxel. Otherwise a constrained add snaps back inside it.
+    function brushAnchor(h) {
       const n = faceNormal(h.face);
-      const base = (effMode() === 'add' && !h.wall)
+      return (effMode() === 'add' && !h.wall)
         ? [h.x + n[0], h.y + n[1], h.z + n[2]]
         : [h.x, h.y, h.z];
+    }
+
+    function brushCells(h) {
+      const n = faceNormal(h.face);
+      const base = brushAnchor(h);
       if (brush.axis !== 'free' && strokeStart) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
         for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
@@ -2521,39 +2559,48 @@
         : (state.syncEdit && selObjs().length > 1 ? selObjs() : [obj]);
       const ctr = (o) => o.box ? [(o.box.mn[0] + o.box.mx[0]) / 2, (o.box.mn[1] + o.box.mx[1]) / 2, (o.box.mn[2] + o.box.mx[2]) / 2] : [0, 0, 0];
       const base = ctr(obj);
+      const mode = effMode();
       for (const t of targets) {
         const tc = ctr(t);
         const off = [Math.round(tc[0] - base[0]), Math.round(tc[1] - base[1]), Math.round(tc[2] - base[2])];
         const part = t.parts.includes(h.part) ? h.part : t.parts[0];
+        const idx = objIndex(t);
+        const seen = new Set();
         cells.forEach(([x0, y0, z0]) => {
           const x = x0 + off[0], y = y0 + off[1], z = z0 + off[2];
-          // Clip after sync-edit offsets, against both the target's box and VEX's byte coordinates.
-          if (![x,y,z].every((v,a) => Number.isInteger(v) && v>=0 && v<=255 &&
-              (!t.box || (v>=Math.ceil(t.box.mn[a]-1e-6) && v<Math.ceil(t.box.mx[a]-1e-6))))) return;
+          // 与上游一致：同步偏移后再按目标盒与 VEX 字节坐标裁剪
+          if (![x, y, z].every((v, a) => Number.isInteger(v) && v >= 0 && v <= 255 &&
+              (!t.box || (v >= Math.ceil(t.box.mn[a] - 1e-6) && v < Math.ceil(t.box.mx[a] - 1e-6))))) return;
+          const key = sectionVoxelKey(part, x, y, z);
+          if (seen.has(key)) return; // 镜像 / 同步编辑可能命中同一格，只处理一次
+          seen.add(key);
+          const cur = idx.get(key) || null;
+          // 相对上游只保留这一处修正：增加只补空格，不覆盖已有体素的颜色
+          if (mode === 'add' ? !!cur : !cur) return;
           recordChange(t, x, y, z, part);
-          if (effMode() === 'add') {
+          if (mode === 'add') {
             putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: n.slice(), part });
             if (painting) strokeIgnore.add(x + ',' + y + ',' + z);
-          } else if (effMode() === 'remove') {
+          } else if (mode === 'remove') {
             putVoxel(t, x, y, z, null, part);
           } else {
-            const cur = objIndex(t).get(sectionVoxelKey(part, x, y, z));
-            if (cur) putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
+            putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
           }
         });
       }
       refreshScene();
     }
-
     /* 笔刷面板绑定（设定持久化到 localStorage['vf.brush']） */
     const brushPanel = document.querySelector('.area-brush');
     if (brushPanel) {
       const modes = [...brushPanel.querySelectorAll('.tool-col .tool')];
       const modeKeys = ['add', 'remove', 'paint'];
+      const syncPaint = () => modes.forEach((x, i) => x.classList.toggle('on', paintActive() && modeKeys[i] === brush.mode));
+      syncPaintButtons = syncPaint;
       modes.forEach((b, i) => b.addEventListener('click', () => {
-        if (state.mode === 'edit' && state.tool !== 'select') return;
         brush.mode = modeKeys[i];
-        modes.forEach((x) => x.classList.toggle('on', x === b));
+        setTool('select'); // 与 5 个光标模式互斥：切到“选择/绘制”
+        render();
         saveBrush();
       }));
       // 增加/移除：只在“按住”时显示暗色描边（其余按钮不显示焦点黑框）
@@ -2566,13 +2613,35 @@
         b.addEventListener('pointerleave', off);
         b.addEventListener('blur', off);
       });
-      const shapes = [...brushPanel.querySelectorAll('.tool-grid.c2 .tool')];
+      const shapes = [...brushPanel.querySelectorAll('.shape-grid .tool')];
       const shapeKeys = ['box', 'sphere', 'line', 'plane'];
       shapes.forEach((b, i) => b.addEventListener('click', () => {
         brush.shape = shapeKeys[i];
         shapes.forEach((x) => x.classList.toggle('on', x === b));
         saveBrush();
       }));
+      // 笔刷模式：几何 / 方盒 / 体素 / 面（2×2，顺时针）；目前只有体素模式有实际笔刷逻辑
+      const BMODE_TEXT = {
+        geo: '几何模式：功能待定义',
+        box: '方盒模式：功能待定义',
+        voxel: '体素模式：按形状与尺寸编辑',
+        face: '面模式：功能待定义'
+      };
+      const bmodeBtns = [...brushPanel.querySelectorAll('[data-bmode]')];
+      const bmodeNote = brushPanel.querySelector('#bmodeNote');
+      const voxelBlock = brushPanel.querySelector('#voxelBrushBlock');
+      const syncBmode = () => {
+        bmodeBtns.forEach((b) => b.classList.toggle('on', b.dataset.bmode === brush.bmode));
+        if (bmodeNote) bmodeNote.textContent = BMODE_TEXT[brush.bmode] || '';
+        // 形状 + 笔刷尺寸只在体素模式下出现
+        if (voxelBlock) voxelBlock.hidden = brush.bmode !== 'voxel';
+      };
+      bmodeBtns.forEach((b) => b.addEventListener('click', () => {
+        brush.bmode = b.dataset.bmode;
+        syncBmode();
+        saveBrush();
+      }));
+      syncBmode();
       const size = brushPanel.querySelector('#brushSize');
       const sizeVal = size && size.parentElement && size.parentElement.querySelector('.val');
       if (size) {
@@ -2584,16 +2653,17 @@
           saveBrush();
         });
       }
-      const sym = [...brushPanel.querySelectorAll('.check input')];
+      const symBtns = [...brushPanel.querySelectorAll('#symSeg button')];
       ['x', 'y', 'z'].forEach((ax, i) => {
-        if (!sym[i]) return;
-        sym[i].checked = !!brush.sym[ax];
-        sym[i].addEventListener('change', () => {
-          brush.sym[ax] = sym[i].checked;
+        if (!symBtns[i]) return;
+        symBtns[i].classList.toggle('on', !!brush.sym[ax]);
+        symBtns[i].addEventListener('click', () => {
+          brush.sym[ax] = !brush.sym[ax];
+          symBtns[i].classList.toggle('on', brush.sym[ax]);
           saveBrush();
         });
       });
-      const axisBtns = [...brushPanel.querySelectorAll('.seg button')];
+      const axisBtns = [...brushPanel.querySelectorAll('#axisSeg button')];
       const axisKeys = ['free', 'x', 'y', 'z'];
       axisBtns.forEach((b, i) => b.addEventListener('click', () => {
         brush.axis = axisKeys[i] || 'free';
@@ -2601,7 +2671,7 @@
         saveBrush();
       }));
       // 回填上次的选中态
-      modes.forEach((b, i) => b.classList.toggle('on', modeKeys[i] === brush.mode));
+      syncPaint();
       shapes.forEach((b, i) => b.classList.toggle('on', shapeKeys[i] === brush.shape));
       axisBtns.forEach((b, i) => b.classList.toggle('on', axisKeys[i] === brush.axis));
     }
@@ -2631,11 +2701,13 @@
       const cell = o.voxels.find((v) => v.part === hover.part && v.x === hover.x && v.y === hover.y && v.z === hover.z);
       if (!cell) return false;
       const rect = canvas.getBoundingClientRect();
+      // 高亮面是一个平面：只允许沿该平面内的两根轴移动（面法线方向不参与判定）
       voxDrag = {
         o, id: e.pointerId, x: e.clientX, y: e.clientY,
         cell: cloneVox(cell),
         base: o.voxels.map(cloneVox),
         px: e.clientX - rect.left, py: e.clientY - rect.top,
+        nAxis: (hover.face >> 1),
         axis: null, steps: 0, moved: false
       };
       canvas.style.cursor = 'move';
@@ -2646,29 +2718,30 @@
       return true;
     }
 
+    /* 整物体平移：抓住一个体素时，物体内同一节段坐标空间的所有体素一起移动。
+       轴由拖拽方向判定，按整格位移；包围盒不变，各轴越界后从对侧绕回。 */
     function applyVoxDrag() {
       const d = voxDrag;
       if (!d) return;
       const o = d.o, b = o.box;
       const size = [b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2]];
-      const map = new Map();
-      for (const v of d.base) {
-        if (v.part === d.cell.part && v.x === d.cell.x && v.y === d.cell.y && v.z === d.cell.z) continue;
-        map.set(sectionVoxelKey(v.part, v.x, v.y, v.z), cloneVox(v));
-      }
-      let tx = d.cell.x, ty = d.cell.y, tz = d.cell.z;
-      if (d.steps) {
-        if (d.axis === 0) tx = wrapIdx(d.cell.x + d.steps, b.mn[0], size[0]);
-        else if (d.axis === 1) ty = wrapIdx(d.cell.y + d.steps, b.mn[1], size[1]);
-        else tz = wrapIdx(d.cell.z + d.steps, b.mn[2], size[2]);
-      }
-      // 目标格被占用时不覆盖，保持原格（环绕路径被挡住）
-      if (map.has(sectionVoxelKey(d.cell.part, tx, ty, tz))) { tx = d.cell.x; ty = d.cell.y; tz = d.cell.z; }
-      d.moved = tx !== d.cell.x || ty !== d.cell.y || tz !== d.cell.z;
-      map.set(sectionVoxelKey(d.cell.part, tx, ty, tz), { ...cloneVox(d.cell), x: tx, y: ty, z: tz });
-      o.voxels = d.moved ? [...map.values()] : d.base.map(cloneVox);
+      const moved = d.steps !== 0;
+      const shift = (v) => {
+        const n = cloneVox(v);
+        if (d.axis === 0) n.x = wrapIdx(v.x + d.steps, b.mn[0], size[0]);
+        else if (d.axis === 1) n.y = wrapIdx(v.y + d.steps, b.mn[1], size[1]);
+        else if (d.axis === 2) n.z = wrapIdx(v.z + d.steps, b.mn[2], size[2]);
+        return n;
+      };
+      o.voxels = moved ? d.base.map(shift) : d.base.map(cloneVox);
       delete o._map;
-      if (d.moved) recomputeNormals(o.voxels);
+      if (moved) recomputeNormals(o.voxels);
+      d.moved = moved;
+      // 高亮跟随被抓的体素，避免拖拽时提示停在旧位置
+      if (moved && hover && d.axis != null) {
+        const hv = shift(hover);
+        hover = { ...hover, x: hv.x, y: hv.y, z: hv.z };
+      }
       refreshXform();
     }
 
@@ -2684,6 +2757,7 @@
       if (!p0) return;
       let best = null;
       for (let a = 0; a < 3; a++) {
+        if (a === d.nAxis) continue; // 面内只有两根轴
         const u = [0, 0, 0];
         u[a] = 1;
         const p1 = proj(worldPoint(d.o,[piv[0] + u[0], piv[1] + u[1], piv[2] + u[2]]));
@@ -2715,7 +2789,7 @@
       if (!d.moved) return;
       const before = [{ id: d.o.id, box: cloneBox(d.o.box), voxels: d.base }];
       const after = snapshotObjs([d.o]);
-      pushHistory({ label: '移动体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
+      pushHistory({ label: '移动物体体素', undo: () => restoreSnapshot(before), redo: () => restoreSnapshot(after) });
     }
 
     canvas.addEventListener('pointerdown', (e) => {
@@ -2739,7 +2813,7 @@
       // 冻结本次落笔的判定面：未松手前高亮不随新增/删除的体素移动
       strokeHit = h;
       hover = h;
-      strokeStart = [h.x, h.y, h.z];
+      strokeStart = brushAnchor(h);
       beginStroke();
       applyBrush(h);
       if (effMode() === 'remove' && !h.wall) strokeGhosts.push(...ghostFacesOf(h));
@@ -2791,6 +2865,10 @@
         const rect = canvas.getBoundingClientRect();
         lastMouse = { px: e.clientX - rect.left, py: e.clientY - rect.top, e };
         schedule();
+      },
+      onShiftRightPick: (e) => {
+        // 游标光标本身用左键放置；其余光标用 Shift+右键快捷放置
+        if (state.tool !== 'cursor') placeCursor(e);
       },
       onDragStart: () => {
         dragAnchor = canvas._project ? canvas._project(activePivot()) : null;

@@ -385,6 +385,8 @@ kbd {
 /* tool grids */
 .tool-grid { display: grid; gap: 4px; }
 .tool-grid.c2 { grid-template-columns: 1fr 1fr; }
+.brush-modes { margin-bottom: 2px; }
+.bmode-note { font-size: 10px; line-height: 1.4; color: var(--text-faint); margin: 0 0 2px; }
 .tool-grid.c3 { grid-template-columns: repeat(3, 1fr); }
 .tool-grid.c4 { grid-template-columns: repeat(4, 1fr); }
 
@@ -548,6 +550,10 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 .hr { height: 1px; background: var(--line-soft); margin: 7px 0; }
 .label { font-size: 9.5px; letter-spacing: .08em; color: var(--text-ghost); text-transform: uppercase; margin: 8px 0 5px; }
 .label:first-child { margin-top: 2px; }
+.label.inline { display: flex; align-items: center; gap: 8px; }
+.label.inline > span:first-child { flex: none; }
+.label.inline input[type="range"] { flex: 1; min-width: 0; height: 14px; }
+.label.inline .val { flex: none; min-width: 12px; text-align: right; letter-spacing: 0; font-size: 10px; color: var(--text-dim); text-transform: none; }
 .note {
   padding: 6px 7px;
   border: 1px dashed var(--line);
@@ -1690,8 +1696,6 @@ body.snap-on #hudSnapChip {
 }
 
 /* 编辑模式 + 变换光标：临时停用笔刷修改，避免边变换边改体素 */
-body.xform-tool-edit .area-brush .panel-body { opacity: .4; pointer-events: none; filter: saturate(.55); }
-body.xform-tool-edit .area-brush .panel-head::after { content: "变换中 · 笔刷暂停"; margin-left: auto; font-size: 11px; color: #f0a63c; white-space: nowrap; }
 /* Cursor and object pose controls; the viewport remains the main workspace. */
 body.mode-object .area-edit.pose-panel { opacity: 1; }
 .model-grid { grid-template-columns:196px 152px minmax(330px,1fr) 224px 196px; }
