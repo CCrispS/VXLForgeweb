@@ -2405,11 +2405,18 @@
       return out;
     }
 
-    function brushCells(h) {
+    // Axis constraints and line strokes start at the cell being edited, not
+    // the supporting voxel. Otherwise a constrained add snaps back inside it.
+    function brushAnchor(h) {
       const n = faceNormal(h.face);
-      const base = (effMode() === 'add' && !h.wall)
+      return (effMode() === 'add' && !h.wall)
         ? [h.x + n[0], h.y + n[1], h.z + n[2]]
         : [h.x, h.y, h.z];
+    }
+
+    function brushCells(h) {
+      const n = faceNormal(h.face);
+      const base = brushAnchor(h);
       if (brush.axis !== 'free' && strokeStart) {
         const ai = { x: 0, y: 1, z: 2 }[brush.axis];
         for (let i = 0; i < 3; i++) if (i !== ai) base[i] = strokeStart[i];
@@ -2806,7 +2813,7 @@
       // 冻结本次落笔的判定面：未松手前高亮不随新增/删除的体素移动
       strokeHit = h;
       hover = h;
-      strokeStart = [h.x, h.y, h.z];
+      strokeStart = brushAnchor(h);
       beginStroke();
       applyBrush(h);
       if (effMode() === 'remove' && !h.wall) strokeGhosts.push(...ghostFacesOf(h));

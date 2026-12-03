@@ -79,7 +79,7 @@ const documentState=doc=>({objects:doc.objects,editor:doc.editor,palette:doc.pal
   await page.locator('#cursorSnap').selectOption('grid');await page.mouse.click(cursorHit.x,cursorHit.y);near((await exported()).editor.cursor,facePoint.map(Math.round));
   await page.keyboard.press('Escape');assert.equal(await page.locator('#modelCanvas').evaluate(c=>c._getState().tool),'select');
   const beforeEdit=await exported();await page.locator('[data-mode="edit"]').click();assert.equal(await page.locator('#originToCursor').isDisabled(),true);
-  await page.locator('#brushSize').focus();await page.keyboard.press('Home');if(await page.locator('.area-brush input[type="checkbox"]').first().isChecked())await page.locator('.area-brush label.check').first().click();
+  await page.locator('#brushSize').focus();await page.keyboard.press('Home');if(await page.locator('#symSeg button').first().evaluate(e=>e.classList.contains('on')))await page.locator('#symSeg button').first().click();
   await page.locator('[title="仅上色"]').click();await page.locator('.swatch[data-idx="120"]').click();const paintHit=await projected([10.5,10.5,10.5]);await page.mouse.click(paintHit.x,paintHit.y);
   const edited=await exported();assert.notDeepEqual(cells(edited.objects[0]),cells(beforeEdit.objects[0]));assert.deepEqual(edited.objects[0].transform,beforeEdit.objects[0].transform);
   await page.locator('#undoBtn').click();assert.deepEqual(cells((await exported()).objects[0]),cells(beforeEdit.objects[0]));

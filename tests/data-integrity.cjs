@@ -96,7 +96,7 @@ const geometry = doc => doc.objects.map(o => ({id:o.id,bounds:o.bounds,sections:
     // Brush paths use the same section-aware index as movement.
     await page.locator('#toolSelect').click();
     await page.locator('#brushSize').focus(); await page.keyboard.press('Home');
-    if (await page.locator('.area-brush input[type="checkbox"]').first().isChecked()) await page.locator('.area-brush label.check').first().click();
+    if (await page.locator('#symSeg button').first().evaluate(e=>e.classList.contains('on'))) await page.locator('#symSeg button').first().click();
     await page.locator('.swatch[data-idx="90"]').click();
     const hit = await page.locator('#modelCanvas').evaluate(c => {
       const r=c.getBoundingClientRect(), p=c._project([10.5,10.5,10.5]), h=c._pickAny(p[0],p[1]);

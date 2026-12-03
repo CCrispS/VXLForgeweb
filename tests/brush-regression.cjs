@@ -42,9 +42,9 @@ const sorted=list=>list.map(c=>JSON.stringify(c)).sort();
  }
  async function brush({shape='方块',size=1,axes=[],mode='增加体素'}={}){
   await page.locator('[data-mode="edit"]').click();await page.locator('#toolSelect').click();
-  await page.locator('.area-brush .tool-grid button').filter({hasText:shape}).click();await page.locator('[title="'+mode+'"]').click();
+  await page.locator('.area-brush .shape-grid button').filter({hasText:shape}).click();await page.locator('[title="'+mode+'"]').click();
   await page.locator('#brushSize').focus();await page.keyboard.press('Home');for(let i=1;i<size;i++)await page.keyboard.press('ArrowRight');
-  for(let a=0;a<3;a++)if(await page.locator('.area-brush input[type="checkbox"]').nth(a).isChecked()!==axes.includes(a))await page.locator('.area-brush label.check').nth(a).click();
+  for(let a=0;a<3;a++)if(await page.locator('#symSeg button').nth(a).evaluate(e=>e.classList.contains('on'))!==axes.includes(a))await page.locator('#symSeg button').nth(a).click();
   await page.locator('.swatch[data-idx="90"]').click();
  }
  async function click(position,face=2,id='brush'){
@@ -74,9 +74,14 @@ const sorted=list=>list.map(c=>JSON.stringify(c)).sort();
   results.push('A size-1 sphere edits exactly one cell in add, paint and erase modes, with lossless undo/redo');
 
   for(let size=1;size<=12;size++){
-   await open(fixture());await brush({shape:'球体',size});await click([16,16,16]);const points=coordinates(painted(await exported())),keys=new Set(sorted(points));
-   if(size<=4)assert.equal(points.length,[0,1,8,19,32][size]);assert.equal(keys.size,points.length);assert.ok(points.length>0);
+   await open(fixture());await brush({shape:'球体',size});await click([16,16,16]);const after=await exported();
    const center=[16,17,16].map(n=>n+(size%2?0:-0.5));
+   // Add fills empty cells only. Include the untouched source in the sampled
+   // footprint only when it lies inside the sphere; never expect it repainted.
+   assert.deepEqual(cells(after).filter(c=>c[3]!==90),[[16,16,16,54,255]]);
+   const sourceInside=[16,16,16].reduce((sum,n,a)=>sum+(n-center[a])**2,0)<=(size/2)**2;
+   const points=coordinates(painted(after)).concat(sourceInside?[[16,16,16]]:[]),keys=new Set(sorted(points));
+   if(size<=4)assert.equal(points.length,[0,1,8,19,32][size]);assert.equal(keys.size,points.length);assert.ok(points.length>0);
    for(let a=0;a<3;a++)assert.equal(Math.max(...points.map(p=>p[a]))-Math.min(...points.map(p=>p[a]))+1,size);
    for(const p of points){assert.ok(p.reduce((sum,n,a)=>sum+(n-center[a])**2,0)<=(size/2)**2);for(let a=0;a<3;a++){const mirror=p.slice();mirror[a]=2*center[a]-mirror[a];assert.ok(keys.has(JSON.stringify(mirror)));}}
   }
