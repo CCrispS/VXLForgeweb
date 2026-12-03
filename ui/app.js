@@ -2635,7 +2635,7 @@
           saveBrush();
         });
       });
-      const axisBtns = [...brushPanel.querySelectorAll('.seg button')];
+      const axisBtns = [...brushPanel.querySelectorAll('#axisSeg button')];
       const axisKeys = ['free', 'x', 'y', 'z'];
       axisBtns.forEach((b, i) => b.addEventListener('click', () => {
         brush.axis = axisKeys[i] || 'free';
