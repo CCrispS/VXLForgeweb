@@ -133,18 +133,18 @@
           <button class="tool" title="仅上色"><span class="ico" data-icon="paint"></span>上色</button>
         </div>
 
-        <div class="label">形状</div>
-        <div class="tool-grid c2 shape-grid">
-          <button class="tool on"><span class="ico" data-icon="box"></span>方块</button>
-          <button class="tool"><span class="ico" data-icon="sphere"></span>球体</button>
-          <button class="tool"><span class="ico" data-icon="line"></span>线段</button>
-          <button class="tool"><span class="ico" data-icon="grid"></span>平面</button>
-        </div>
-
-        <div class="label">笔刷尺寸</div>
-        <div class="field" style="grid-template-columns:1fr auto">
-          <input type="range" min="1" max="12" value="2" id="brushSize">
-          <span class="val">2</span>
+        <div id="voxelBrushBlock">
+          <div class="label inline">
+            <span>形状</span>
+            <input type="range" min="1" max="12" value="2" id="brushSize">
+            <span class="val">2</span>
+          </div>
+          <div class="tool-grid c2 shape-grid">
+            <button class="tool on"><span class="ico" data-icon="box"></span>方块</button>
+            <button class="tool"><span class="ico" data-icon="sphere"></span>球体</button>
+            <button class="tool"><span class="ico" data-icon="line"></span>线段</button>
+            <button class="tool"><span class="ico" data-icon="grid"></span>平面</button>
+          </div>
         </div>
 
         <div class="label">对称</div>

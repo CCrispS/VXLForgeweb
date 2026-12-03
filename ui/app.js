@@ -1772,9 +1772,16 @@
     };
     const toolModeKey = () => (state.mode === 'edit' ? 'edit' : 'object');
     const setToolCursor = () => { if (canvas) canvas.style.cursor = TOOL_CURSOR[state.tool] || 'crosshair'; };
+    // 8 个按钮共用一个“当前激活”状态：5 个光标模式 + 3 个编辑模式（增加/移除/上色）
+    let paintModeLit = false;
+    let syncPaintButtons = () => {};
     function syncToolButtons() {
-      document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === state.tool));
+      document.querySelectorAll('[data-tool]').forEach((b) => {
+        const lit = b.dataset.tool === state.tool && !(b.dataset.tool === 'select' && paintModeLit);
+        b.classList.toggle('on', lit);
+      });
       setToolCursor();
+      syncPaintButtons();
     }
     function setTool(t) {
       state.tool = t;
@@ -1785,11 +1792,13 @@
       syncToolButtons();
     }
     function syncToolForMode() {
+      paintModeLit = false;
       state.tool = TOOL_BY_MODE[toolModeKey()];
       state.rotLabel = null;
       syncToolButtons();
     }
     document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
+      paintModeLit = false;
       setTool(b.dataset.tool);
       render();
       const label = { select: '选择 / 绘制', cursor: '放置 3D 游标', move: '移动', rotate: '旋转', scale: '缩放' }[b.dataset.tool] || b.dataset.tool;
@@ -1963,7 +1972,7 @@
     function endXform(e) { finishXform(e?.type === 'pointercancel'); }
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && xform) { e.preventDefault(); finishXform(true); render(); }
-      else if (e.key === 'Escape' && state.tool === 'cursor') { setTool('select'); render(); }
+      else if (e.key === 'Escape' && state.tool === 'cursor') { paintModeLit = false; setTool('select'); render(); }
     });
 
     function onXformMove(e) {
@@ -2558,10 +2567,13 @@
     if (brushPanel) {
       const modes = [...brushPanel.querySelectorAll('.tool-col .tool')];
       const modeKeys = ['add', 'remove', 'paint'];
+      const syncPaint = () => modes.forEach((x, i) => x.classList.toggle('on', paintModeLit && modeKeys[i] === brush.mode));
+      syncPaintButtons = syncPaint;
       modes.forEach((b, i) => b.addEventListener('click', () => {
-        if (state.mode === 'edit' && state.tool !== 'select') return;
         brush.mode = modeKeys[i];
-        modes.forEach((x) => x.classList.toggle('on', x === b));
+        paintModeLit = true;
+        setTool('select'); // 与 5 个光标模式互斥：切到“选择/绘制”
+        render();
         saveBrush();
       }));
       // 增加/移除：只在“按住”时显示暗色描边（其余按钮不显示焦点黑框）
@@ -2590,9 +2602,12 @@
       };
       const bmodeBtns = [...brushPanel.querySelectorAll('[data-bmode]')];
       const bmodeNote = brushPanel.querySelector('#bmodeNote');
+      const voxelBlock = brushPanel.querySelector('#voxelBrushBlock');
       const syncBmode = () => {
         bmodeBtns.forEach((b) => b.classList.toggle('on', b.dataset.bmode === brush.bmode));
         if (bmodeNote) bmodeNote.textContent = BMODE_TEXT[brush.bmode] || '';
+        // 形状 + 笔刷尺寸只在体素模式下出现
+        if (voxelBlock) voxelBlock.hidden = brush.bmode !== 'voxel';
       };
       bmodeBtns.forEach((b) => b.addEventListener('click', () => {
         if (state.mode === 'edit' && state.tool !== 'select') return;
@@ -2629,7 +2644,7 @@
         saveBrush();
       }));
       // 回填上次的选中态
-      modes.forEach((b, i) => b.classList.toggle('on', modeKeys[i] === brush.mode));
+      syncPaint();
       shapes.forEach((b, i) => b.classList.toggle('on', shapeKeys[i] === brush.shape));
       axisBtns.forEach((b, i) => b.classList.toggle('on', axisKeys[i] === brush.axis));
     }

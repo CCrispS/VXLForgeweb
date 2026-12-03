@@ -550,6 +550,10 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 .hr { height: 1px; background: var(--line-soft); margin: 7px 0; }
 .label { font-size: 9.5px; letter-spacing: .08em; color: var(--text-ghost); text-transform: uppercase; margin: 8px 0 5px; }
 .label:first-child { margin-top: 2px; }
+.label.inline { display: flex; align-items: center; gap: 8px; }
+.label.inline > span:first-child { flex: none; }
+.label.inline input[type="range"] { flex: 1; min-width: 0; height: 14px; }
+.label.inline .val { flex: none; min-width: 12px; text-align: right; letter-spacing: 0; font-size: 10px; color: var(--text-dim); text-transform: none; }
 .note {
   padding: 6px 7px;
   border: 1px dashed var(--line);
