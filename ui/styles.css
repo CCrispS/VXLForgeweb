@@ -937,6 +937,20 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 .log-line.warn .msg { color: var(--warn); }
 .log-line.err .msg { color: var(--bad); }
 .log-line .hl { color: var(--accent); }
+.area-console [hidden] { display:none !important; }
+.console-pane { display:flex; flex-direction:column; min-height:0; flex:1; overflow:auto; }
+.console-filters { display:flex; gap:8px; padding:3px 10px; }
+.console-filters input { max-width:280px; }
+.area-console input, .area-console select { font:11px var(--mono); padding:3px 6px; min-width:0; }
+#consoleCommandForm { display:flex; gap:8px; padding:7px 10px; align-items:center; }
+#consoleCommand { flex:1; }
+.console-command-help, .console-empty { padding:4px 10px; font:10.5px/1.6 var(--mono); color:var(--text-dim); }
+.console-issue { display:block; width:100%; text-align:left; border:0; background:transparent; padding:3px 0; white-space:pre-wrap; font:inherit; color:var(--warn); }
+.console-issue.error { color:var(--bad); }
+.console-issue:disabled { opacity:1; cursor:text; }
+.console-issue:not(:disabled):hover { background:var(--bg-hover); }
+#consoleContext { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:220px; }
+.log-line .msg { min-width:0; overflow-wrap:anywhere; }
 .dock-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
 /* --------------------------------------------------------------------------

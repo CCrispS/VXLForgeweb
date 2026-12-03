@@ -84,6 +84,7 @@
 
   let toastTimer = 0;
   function toast(msg) {
+    window.VFConsole?.log(/失败|错误|损坏/.test(msg)?'error':/受阻|超出|不可用|请先|无法|不能/.test(msg)?'warn':'info','editor',msg);
     let el = $('#toast');
     if (!el) {
       el = document.createElement('div');
@@ -1782,6 +1783,7 @@
 
     function refreshScene() {
       SCENE = buildScene(SCENE.objects);
+      window.VFConsole?.invalidate();
       pruneVoxelSelection();
       rebuildObjectTree();
       render();
@@ -2418,6 +2420,7 @@
     }
 
     function pushHistory(cmd) {
+      window.VFConsole?.log('info','edit',(cmd.label||'编辑操作')+' · '+SCENE.all.length+' 体素');
       workspaceDirty = true;
       undoStack.push(cmd);
       if (undoStack.length > 120) undoStack.shift();
@@ -3519,6 +3522,7 @@
         } catch (error) {
           if (error?.name === 'AbortError') return;
           console.warn('[vf] save failed', error);
+          window.VFConsole?.log('warn','save','写回失败，尝试下载副本：'+error.message);
         }
         downloadText(name, json);
         complete(null, true);
@@ -3945,6 +3949,40 @@
     syncObjButtons();
     syncBoxInputs();
 
+    window.VFConsole?.bind({
+      context:()=>workspaceName+' · '+SCENE.all.length+' 体素',
+      status:()=>`${workspaceName} · ${SCENE.objects.length} 物体 · ${SCENE.all.length} 体素 · 选区 ${voxelSelection.size} · 撤销 ${undoStack.length} / 重做 ${redoStack.length} · ${workspaceDirty?'未保存':'已保存或初始状态'}`,
+      validate:()=>{
+        const issues=[];let total=0;
+        const add=(level,message,location)=>{total++;if(issues.length<100)issues.push({level,message,location});};
+        for(const o of SCENE.objects){
+          const location={obj:o.id};
+          try{if(!M.valid(objectMatrix(o)))throw new Error();M.inverse(objectMatrix(o));}catch(_){add('error',o.name+'：物体变换无效',location);}
+          const seen=new Set();
+          for(const v of o.voxels){
+            const pos=[v.x,v.y,v.z],at={obj:o.id,part:v.part,position:pos};
+            if(!pos.every(n=>Number.isInteger(n)&&n>=0&&n<=255))add('error',o.name+'：体素坐标超出 0–255 ('+pos.join(', ')+')',at);
+            if(pos.some((n,a)=>n<o.box.mn[a]||n>=o.box.mx[a]))add('warn',o.name+'：体素超出绘图区 ('+pos.join(', ')+')',at);
+            const key=sectionVoxelKey(v.part,...pos);if(seen.has(key))add('error',o.name+'：同节段体素重复 ('+pos.join(', ')+')',at);seen.add(key);
+            if(!o.parts.includes(v.part))add('error',o.name+'：体素所属节段不存在',at);
+            if(!/^#[0-9a-f]{6}$/i.test(v.c))add('error',o.name+'：体素颜色无效',at);
+          }
+        }
+        if(total>100)issues.push({level:'warn',message:`另有 ${total-100} 项问题未展开`});
+        return issues;
+      },
+      locate:location=>{
+        if(painting||voxDrag||xform||selectionGesture){toast('请先完成当前操作');return;}
+        const o=objById(location.obj);if(!o)return;setSel([o.id],o.id);setEditMode('edit');
+        if(location.position?.every(Number.isFinite)){
+          const v=o.voxels.find(v=>v.part===location.part&&[v.x,v.y,v.z].every((n,a)=>n===location.position[a]));
+          voxelSelection=new Set(v?[VS.key(o.id,v)]:[]);setTool('voxel-select');
+          state.pivot=worldPoint(o,location.position.map(n=>n+.5));state.eye=null;
+        }else $('#focusObject').click();
+        render();
+      }
+    });
+    window.VFConsole?.log('info','load',workspaceName+' · '+SCENE.objects.length+' 物体 · '+SCENE.all.length+' 体素');
     refreshScene();
     syncUndoButtons();
     canvas._getScene = () => SCENE;

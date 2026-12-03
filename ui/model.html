@@ -5,11 +5,12 @@
 <meta http-equiv="Cache-Control" content="no-store">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VXL Forge — 形体与上色编辑</title>
-<link rel="stylesheet" href="styles.css?v=20261203-selection">
+<link rel="stylesheet" href="styles.css?v=20261203-console">
 <script src="assets/unittem.pal.js" defer></script>
 <script src="transform-math.js?v=20261203-origin" defer></script>
 <script src="voxel-selection.js?v=20261203-selection" defer></script>
-<script src="app.js?v=20261203-selection-copy" defer></script>
+<script src="editor-console.js?v=20261203-console" defer></script>
+<script src="app.js?v=20261203-console" defer></script>
 </head>
 <body data-page="model">
 
@@ -353,23 +354,26 @@
     </section>
 
     <!-- ------------------------ M-CONSOLE ----------------------- -->
-    <section class="panel dock area-console" data-region="M-CONSOLE">
+    <section class="panel dock area-console" data-region="M-CONSOLE" aria-label="编辑器控制台">
       <div class="dock-head">
-        <button class="dock-tab on">控制台</button>
-        <button class="dock-tab">命令</button>
-        <button class="dock-tab">问题 <span class="chip bad" style="margin-left:4px">1</span></button>
-        <span class="spacer"></span>
-        <span class="tiny muted mono">grizzly.vxl · HULL</span>
+        <button class="dock-tab on" data-console-tab="logs" role="tab">控制台</button>
+        <button class="dock-tab" data-console-tab="commands" role="tab">命令</button>
+        <button class="dock-tab" data-console-tab="issues" role="tab">问题 <span class="chip" id="consoleIssueCount">0</span></button>
+        <span class="spacer"></span><span class="tiny muted mono" id="consoleContext"></span>
+        <button class="btn sm" id="consoleCheck">检查工程</button>
+        <button class="btn sm" id="consoleDownload">导出日志</button>
+        <button class="btn sm" id="consoleClear">清空日志</button>
       </div>
-      <div class="dock-body">
-        <div class="log-line"><span class="t">12:41:03</span><span class="tag">[load]</span><span class="msg">解析 vxl <span class="hl">grizzly.vxl</span> · 802B header · 3 limbs · body 41 236B</span></div>
-        <div class="log-line"><span class="t">12:41:03</span><span class="tag">[pal]</span><span class="msg">调色板 unittem.pal 768B · 6-bit 展开为 8-bit</span></div>
-        <div class="log-line ok"><span class="t">12:41:03</span><span class="tag">[hva]</span><span class="msg">grizzly.hva 48 帧 × 3 节段 · 帧稠密</span></div>
-        <div class="log-line warn"><span class="t">12:41:04</span><span class="tag">[vpl]</span><span class="msg">段索引 32 越界，已 clamp 至 31（预览）</span></div>
-        <div class="log-line"><span class="t">12:41:09</span><span class="tag">[edit]</span><span class="msg">笔刷 增加 · 尺寸 2 · 对称 X · 写入 8 体素</span></div>
-        <div class="log-line"><span class="t">12:41:12</span><span class="tag">[cmd]</span><span class="msg">undo 栈 34 步 · 脏区块 2 / 1 600 · 自动保存 30s</span></div>
-        <div class="log-line"><span class="t">12:41:20</span><span class="tag">[plugin]</span><span class="msg">已加载 6 个插件 · workspace.normals · workspace.hva · format.vxl</span></div>
+      <div class="console-pane" data-console-pane="logs">
+        <div class="console-filters"><select id="consoleLevel" aria-label="日志级别"><option value="all">全部级别</option><option value="info">信息</option><option value="warn">警告</option><option value="error">错误</option></select><input id="consoleSearch" aria-label="搜索日志" placeholder="筛选日志"></div>
+        <div class="dock-body" id="consoleLogs" role="log" aria-label="操作日志"></div>
       </div>
+      <div class="console-pane" data-console-pane="commands" hidden>
+        <form id="consoleCommandForm"><label for="consoleCommand">&gt;</label><input id="consoleCommand" autocomplete="off" spellcheck="false" placeholder="输入 help 查看命令 · Ctrl+K 聚焦"><button class="btn sm" type="submit">执行</button></form>
+        <div class="console-command-help" id="consoleCommandResult" role="status"></div>
+        <div class="console-command-help">help · status · check · undo · redo · copy · paste · delete · deselect · focus · save · export · clear<br>Enter 执行，↑/↓ 查历史。执行结果见控制台。仅支持列出的编辑命令。</div>
+      </div>
+      <div class="dock-body" data-console-pane="issues" id="consoleIssues" hidden></div>
     </section>
 
   </main>
