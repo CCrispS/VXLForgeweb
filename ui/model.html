@@ -117,19 +117,28 @@
       </div>
       <div class="panel-body tight">
 
-        <div class="label">形状</div>
-        <div class="tool-grid c2">
-          <button class="tool on"><span class="ico" data-icon="box"></span>方块</button>
-          <button class="tool"><span class="ico" data-icon="sphere"></span>球体</button>
-          <button class="tool"><span class="ico" data-icon="line"></span>线段</button>
-          <button class="tool"><span class="ico" data-icon="grid"></span>平面</button>
+        <div class="label">笔刷模式</div>
+        <div class="tool-grid c2 brush-modes">
+          <button class="tool" data-bmode="geo" title="几何模式（笔刷逻辑待接入）"><span class="ico" data-icon="geo"></span>几何模式</button>
+          <button class="tool" data-bmode="box" title="方盒模式（笔刷逻辑待接入）"><span class="ico" data-icon="box"></span>方盒模式</button>
+          <button class="tool on" data-bmode="voxel" title="体素模式：按形状与尺寸增删上色"><span class="ico" data-icon="voxel"></span>体素模式</button>
+          <button class="tool" data-bmode="face" title="面模式（笔刷逻辑待接入）"><span class="ico" data-icon="face"></span>面模式</button>
         </div>
+        <div class="bmode-note" id="bmodeNote">体素模式：按形状与尺寸增删上色</div>
 
         <div class="label">模式</div>
         <div class="tool-col">
           <button class="tool on" title="增加体素"><span class="ico" data-icon="plus"></span>增加</button>
           <button class="tool" title="移除体素"><span class="ico" data-icon="minus"></span>移除</button>
           <button class="tool" title="仅上色"><span class="ico" data-icon="paint"></span>上色</button>
+        </div>
+
+        <div class="label">形状</div>
+        <div class="tool-grid c2 shape-grid">
+          <button class="tool on"><span class="ico" data-icon="box"></span>方块</button>
+          <button class="tool"><span class="ico" data-icon="sphere"></span>球体</button>
+          <button class="tool"><span class="ico" data-icon="line"></span>线段</button>
+          <button class="tool"><span class="ico" data-icon="grid"></span>平面</button>
         </div>
 
         <div class="label">笔刷尺寸</div>

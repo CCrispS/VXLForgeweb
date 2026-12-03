@@ -52,6 +52,9 @@
     eraser: '<path d="m4 15 8.5-8.5 6 6L10 21H5.5z"/><path d="M8 21h12"/>',
     line: '<path d="M4 20 20 4"/><circle cx="4" cy="20" r="1.4"/><circle cx="20" cy="4" r="1.4"/>',
     box: '<path d="M4 7h16v13H4zM4 7l3-3h16v13l-3 3"/>',
+    geo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+    voxel: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
+    face: '<path d="M3 13.5 12 5.5l9 8-9 8z"/><path d="M7 13.5 12 9l5 4.5"/>',
     sphere: '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.4"/><ellipse cx="12" cy="12" rx="3.4" ry="8.5"/>',
     move: '<path d="M12 3v18M3 12h18M12 3 9.5 6M12 3l2.5 3M12 21l-2.5-3M12 21l2.5-3M3 12l3-2.5M3 12l3 2.5M21 12l-3-2.5M21 12l-3 2.5"/>',
     scale: '<rect x="4" y="4" width="10" height="10"/><path d="M14 14h6v6h-6zM14 20l6-6"/>',
@@ -1672,7 +1675,7 @@
     window.addEventListener('blur', () => held.clear());
     /* ---------------- 笔刷 / 撤销 / 重做 ---------------- */
 
-    const brush = { mode: 'add', shape: 'box', size: 2, axis: 'free', sym: { x: true, y: false, z: false } };
+    const brush = { mode: 'add', shape: 'box', size: 2, axis: 'free', sym: { x: true, y: false, z: false }, bmode: 'voxel' };
     const BRUSH_KEY = 'vf.brush';
     const saveBrush = () => {
       try { localStorage.setItem(BRUSH_KEY, JSON.stringify(brush)); } catch (_) {}
@@ -1684,6 +1687,7 @@
         if (['box', 'sphere', 'line', 'plane'].includes(saved.shape)) brush.shape = saved.shape;
         if (Number(saved.size) >= 1 && Number(saved.size) <= 12) brush.size = Number(saved.size);
         if (['free', 'x', 'y', 'z'].includes(saved.axis)) brush.axis = saved.axis;
+        if (['geo', 'box', 'voxel', 'face'].includes(saved.bmode)) brush.bmode = saved.bmode;
         if (saved.sym && typeof saved.sym === 'object') {
           brush.sym = { x: !!saved.sym.x, y: !!saved.sym.y, z: !!saved.sym.z };
         }
@@ -2570,13 +2574,33 @@
         b.addEventListener('pointerleave', off);
         b.addEventListener('blur', off);
       });
-      const shapes = [...brushPanel.querySelectorAll('.tool-grid.c2 .tool')];
+      const shapes = [...brushPanel.querySelectorAll('.shape-grid .tool')];
       const shapeKeys = ['box', 'sphere', 'line', 'plane'];
       shapes.forEach((b, i) => b.addEventListener('click', () => {
         brush.shape = shapeKeys[i];
         shapes.forEach((x) => x.classList.toggle('on', x === b));
         saveBrush();
       }));
+      // 笔刷模式：几何 / 方盒 / 体素 / 面（2×2，顺时针）；目前只有体素模式有实际笔刷逻辑
+      const BMODE_TEXT = {
+        geo: '几何模式：功能待定义',
+        box: '方盒模式：功能待定义',
+        voxel: '体素模式：按形状与尺寸编辑',
+        face: '面模式：功能待定义'
+      };
+      const bmodeBtns = [...brushPanel.querySelectorAll('[data-bmode]')];
+      const bmodeNote = brushPanel.querySelector('#bmodeNote');
+      const syncBmode = () => {
+        bmodeBtns.forEach((b) => b.classList.toggle('on', b.dataset.bmode === brush.bmode));
+        if (bmodeNote) bmodeNote.textContent = BMODE_TEXT[brush.bmode] || '';
+      };
+      bmodeBtns.forEach((b) => b.addEventListener('click', () => {
+        if (state.mode === 'edit' && state.tool !== 'select') return;
+        brush.bmode = b.dataset.bmode;
+        syncBmode();
+        saveBrush();
+      }));
+      syncBmode();
       const size = brushPanel.querySelector('#brushSize');
       const sizeVal = size && size.parentElement && size.parentElement.querySelector('.val');
       if (size) {

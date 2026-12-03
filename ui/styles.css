@@ -385,6 +385,8 @@ kbd {
 /* tool grids */
 .tool-grid { display: grid; gap: 4px; }
 .tool-grid.c2 { grid-template-columns: 1fr 1fr; }
+.brush-modes { margin-bottom: 2px; }
+.bmode-note { font-size: 10px; line-height: 1.4; color: var(--text-faint); margin: 0 0 2px; }
 .tool-grid.c3 { grid-template-columns: repeat(3, 1fr); }
 .tool-grid.c4 { grid-template-columns: repeat(4, 1fr); }
 
