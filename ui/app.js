@@ -2302,7 +2302,11 @@
 
     function commitStroke() {
       if (!stroke) return;
-      if (!stroke.size) { stroke = null; return; }
+      if (!stroke.size) {
+        if (strokeMode === 'add') toast('增加：此处没有空位（已被占满）');
+        stroke = null;
+        return;
+      }
       const changes = [...stroke.values()];
       changes.forEach((c) => {
         const v = objIndex(objById(c.objId)).get(sectionVoxelKey(c.part, c.x, c.y, c.z));
@@ -2536,24 +2540,32 @@
         : (state.syncEdit && selObjs().length > 1 ? selObjs() : [obj]);
       const ctr = (o) => o.box ? [(o.box.mn[0] + o.box.mx[0]) / 2, (o.box.mn[1] + o.box.mx[1]) / 2, (o.box.mn[2] + o.box.mx[2]) / 2] : [0, 0, 0];
       const base = ctr(obj);
+      const mode = effMode();
       for (const t of targets) {
         const tc = ctr(t);
         const off = [Math.round(tc[0] - base[0]), Math.round(tc[1] - base[1]), Math.round(tc[2] - base[2])];
         const part = t.parts.includes(h.part) ? h.part : t.parts[0];
+        const idx = objIndex(t);
+        const seen = new Set();
         cells.forEach(([x0, y0, z0]) => {
           const x = x0 + off[0], y = y0 + off[1], z = z0 + off[2];
           // Clip after sync-edit offsets, against both the target's box and VEX's byte coordinates.
           if (![x,y,z].every((v,a) => Number.isInteger(v) && v>=0 && v<=255 &&
               (!t.box || (v>=Math.ceil(t.box.mn[a]-1e-6) && v<Math.ceil(t.box.mx[a]-1e-6))))) return;
+          const key = sectionVoxelKey(part, x, y, z);
+          if (seen.has(key)) return; // 镜像 / 同步编辑可能命中同一格，只处理一次
+          seen.add(key);
+          const cur = idx.get(key) || null;
+          // 增加只补空格：已占用的格跳过，绝不改它的颜色；移除/上色只处理已存在的格
+          if (mode === 'add' ? !!cur : !cur) return;
           recordChange(t, x, y, z, part);
-          if (effMode() === 'add') {
+          if (mode === 'add') {
             putVoxel(t, x, y, z, { c: color, ci: paletteSel, n: n.slice(), part });
             if (painting) strokeIgnore.add(x + ',' + y + ',' + z);
-          } else if (effMode() === 'remove') {
+          } else if (mode === 'remove') {
             putVoxel(t, x, y, z, null, part);
           } else {
-            const cur = objIndex(t).get(sectionVoxelKey(part, x, y, z));
-            if (cur) putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
+            putVoxel(t, x, y, z, { ...cloneVox(cur), c: color, ci: paletteSel, part });
           }
         });
       }
