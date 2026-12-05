@@ -18,6 +18,13 @@ function block(cells){const b=Buffer.alloc(4+5*cells.length);b.writeUInt32LE(cel
   await page.goto(origin+'/ui/model.html');await page.waitForFunction(()=>document.documentElement.classList.contains('ready'));
   const baseline=await exported();assert.ok((await page.locator('#consoleLogs').textContent()).includes('2855 体素'));assert.ok(!(await page.locator('#consoleLogs').textContent()).includes('已加载 6 个插件'));assert.equal(await page.locator('#consoleIssueCount').textContent(),'0');
   results.push('Startup reports actual project data without fake plugin, HVA or VPL logs');
+  const credits=page.locator('#consoleLogs .log-line').filter({hasText:'[credits]'});
+  assert.equal(await credits.count(),1);const creditText=await credits.textContent();
+  for(const name of ['ccs (VXL Forge)','musedash188','脆鲨','ThomasSneddon/vxl-renderer','Blender','MagicaVoxel','CC BY-NC-SA 4.0','https://github.com/CCrispS/VXLForgeweb'])assert.ok(creditText.includes(name));
+  await page.evaluate(()=>{document.dispatchEvent(new Event('vf:repaint'));document.dispatchEvent(new Event('vf:repaint'));});assert.equal(await credits.count(),1);
+  await page.reload();await page.waitForFunction(()=>document.documentElement.classList.contains('ready'));assert.equal(await credits.count(),1);
+  const creditDownload=page.waitForEvent('download');await page.locator('#consoleDownload').click();const creditLog=await creditDownload;await creditLog.saveAs(path.join(output,'startup-credits.log'));assert.ok(fs.readFileSync(path.join(output,'startup-credits.log'),'utf8').includes('ccs (VXL Forge)'));
+  results.push('Credits contain confirmed attribution once per load, survive log export and do not repeat on repaint');
   await tab('issues');assert.ok(await page.locator('#consoleIssues').isVisible());assert.ok(!(await page.locator('#consoleLogs').isVisible()));await page.locator('#consoleCheck').click();await page.waitForTimeout(35);assert.equal(await page.locator('#consoleIssueCount').textContent(),'0');assert.deepEqual((await exported()).objects,baseline.objects);
   results.push('Tabs switch real panes; project check is read-only and demo model is valid');
   await command('help');assert.ok((await page.locator('#consoleCommandResult').textContent()).includes('undo'));await command('status');assert.ok((await page.locator('#consoleCommandResult').textContent()).includes('2855'));await page.locator('#consoleCommand').focus();await page.keyboard.press('ArrowUp');assert.equal(await page.locator('#consoleCommand').inputValue(),'status');await page.keyboard.press('ArrowUp');assert.equal(await page.locator('#consoleCommand').inputValue(),'help');await page.keyboard.press('ArrowDown');assert.equal(await page.locator('#consoleCommand').inputValue(),'status');

@@ -181,6 +181,8 @@ VXL / HVA / PAL / VPL 是 Westwood / EA 作品的资产格式；本项目与 EA 
 
 ## 致谢
 
+每次打开建模页，控制台会输出一次软件版本、作者、Git 贡献署名、参考鸣谢、项目地址和许可证信息；可选中文字复制或随日志导出。启动名单统一维护在 [ui/editor-console.js](ui/editor-console.js) 的 `projectInfo` 中，增加贡献者时在此更新；重新绘制视口或执行命令不会重复输出。
+
 - [ThomasSneddon/vxl-renderer](https://github.com/ThomasSneddon/vxl-renderer)：VXL/HVA/PAL/VPL 读取与法线表的格式参考。
 - Blender 的变换 gizmo 交互（移动箭头 / 旋转三环 / 缩放方块）是本项目交互设计的参照。
 - `docs/design.md` 中提到的 MagicaVoxel 仅作为形体编辑布局的参考。

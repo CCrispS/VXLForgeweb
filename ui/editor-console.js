@@ -2,6 +2,13 @@
 (() => {
   'use strict';
   const panel=document.querySelector('[data-region="M-CONSOLE"]');if(!panel)return;
+  // Single source for the startup credits; names follow LICENSE and Git attribution.
+  const projectInfo={
+    name:'VXL Forge',version:'开发版 2026.12.05',author:'ccs (VXL Forge)',
+    contributors:['musedash188','脆鲨'],
+    thanks:['ThomasSneddon/vxl-renderer（格式参考）','Blender（变换交互参考）','MagicaVoxel（体素编辑布局参考）'],
+    repository:'https://github.com/CCrispS/VXLForgeweb',license:'CC BY-NC-SA 4.0 · 非商业 / 署名 / 相同方式共享；详见 LICENSE'
+  };
   const $=s=>panel.querySelector(s),logs=[],runtimeIssues=[],history=[];
   let model=null,validationIssues=[],tab='logs',historyIndex=0,draft='',pending=false;
   const levels={info:'信息',warn:'警告',error:'错误'};
@@ -75,5 +82,12 @@
   window.addEventListener('error',e=>{if(e.message)runtime(e.message+(e.filename?' · '+e.filename+':'+e.lineno+':'+e.colno:''));else if(e.target?.src)runtime('资源加载失败：'+e.target.src);},true);
   window.addEventListener('unhandledrejection',e=>runtime('未处理的异步错误：'+(e.reason?.message||String(e.reason))));
   document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();show('commands');}});
+  log('info','credits',[
+    projectInfo.name+' · '+projectInfo.version,
+    '作者：'+projectInfo.author+' | 开发贡献（Git 署名）：'+projectInfo.contributors.join('、'),
+    '鸣谢：'+projectInfo.thanks.join('；'),
+    '项目：'+projectInfo.repository,
+    '许可：'+projectInfo.license
+  ].join('\n'));
   log('info','editor','控制台已启动；命令页输入 help 查看可用命令');show('logs');
 })();
